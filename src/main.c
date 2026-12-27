@@ -40,6 +40,7 @@ typedef struct {
   GtkWidget  *bar;
   GtkWidget  *apps_box;
   GtkWidget  *center_box;
+  GtkWidget  *right_box;
   GtkWidget  *start_btn;
   GtkWidget  *tv_btn;
   GtkWidget  *kbd_label;
@@ -114,6 +115,14 @@ typedef struct {
   guint       dock_anim_id;
   gboolean    dock_hovering;
   gboolean    dock_input_expanded;
+  gboolean    autohide_shown;
+  gboolean    autohide_target;
+  gdouble     autohide_prog;
+  guint       autohide_poll_id;
+  guint       autohide_anim_id;
+  gint64      autohide_leave_us;
+  gint64      autohide_grace_until;
+  gboolean    ctx_menu_open;
   gboolean    syncing_search;
 } Taskbar;
 
@@ -314,23 +323,22 @@ guess_desktop_id_for_window (WnckWindow *win)
 static void
 set_x11_strut (GtkWidget *window, gint bar_total_h, gint x_start, gint x_end)
 {
-  GdkWindow *gdk_win = gtk_widget_get_window (window);
-  if (gdk_win == NULL || !GDK_IS_X11_WINDOW (gdk_win))
+  (void) bar_total_h;
+  (void) x_start;
+  (void) x_end;
+  GtkWidget *w = window;
+  if (w == NULL)
     return;
-
-  Display *dpy = GDK_WINDOW_XDISPLAY (gdk_win);
-  Window   xid = GDK_WINDOW_XID (gdk_win);
-
-  Atom strut_partial = XInternAtom (dpy, "_NET_WM_STRUT_PARTIAL", False);
-  Atom strut         = XInternAtom (dpy, "_NET_WM_STRUT", False);
-
-  long data[12] = { 0 };
-  data[3]  = bar_total_h;
-  data[10] = x_start;
-  data[11] = x_end;
-
-  XChangeProperty (dpy, xid, strut_partial, XA_CARDINAL, 32, PropModeReplace, (unsigned char *) data, 12);
-  XChangeProperty (dpy, xid, strut,         XA_CARDINAL, 32, PropModeReplace, (unsigned char *) data, 4);
+  GdkWindow *gwin = gtk_widget_get_window (w);
+  if (gwin != NULL && GDK_IS_X11_WINDOW (gwin))
+    {
+      Display *dpy = GDK_WINDOW_XDISPLAY (gwin);
+      Window xid = GDK_WINDOW_XID (gwin);
+      Atom a_partial = XInternAtom (dpy, "_NET_WM_STRUT_PARTIAL", False);
+      Atom a_strut   = XInternAtom (dpy, "_NET_WM_STRUT", False);
+      XDeleteProperty (dpy, xid, a_partial);
+      XDeleteProperty (dpy, xid, a_strut);
+    }
 }
 
 static void
@@ -567,6 +575,18 @@ on_ctx_close_group (GtkMenuItem *item, gpointer user_data)
 }
 
 static void
+on_ctx_menu_deactivate (GtkMenuShell *shell, gpointer user_data)
+{
+  (void) shell;
+  Taskbar *tb = user_data;
+  if (tb != NULL)
+    {
+      tb->ctx_menu_open = FALSE;
+      tb->autohide_grace_until = g_get_monotonic_time () + 350000;
+    }
+}
+
+static void
 popup_taskbar_context_menu (Taskbar *tb, GtkWidget *btn, GdkEventButton *ev,
                             const gchar *desktop_id, AppGroup *grp)
 {
@@ -619,6 +639,11 @@ popup_taskbar_context_menu (Taskbar *tb, GtkWidget *btn, GdkEventButton *ev,
         }
     }
 
+  if (tb != NULL)
+    {
+      tb->ctx_menu_open = TRUE;
+      g_signal_connect (menu, "deactivate", G_CALLBACK (on_ctx_menu_deactivate), tb);
+    }
   gtk_widget_show_all (menu);
   gtk_menu_popup_at_pointer (GTK_MENU (menu), (GdkEvent *) ev);
 }
@@ -1511,7 +1536,8 @@ ensure_hover_window (Taskbar *tb)
 static void
 show_hover_preview (Taskbar *tb, AppGroup *grp)
 {
-  if (tb == NULL || grp == NULL || grp->windows->len == 0 || any_other_flyout_visible (tb))
+  if (tb == NULL || grp == NULL || grp->windows->len == 0 ||
+      !tb->autohide_shown || tb->autohide_prog < 0.80 || any_other_flyout_visible (tb))
     return;
 
   ensure_hover_window (tb);
@@ -4995,6 +5021,7 @@ typedef struct {
   GtkWidget *btn;
   GtkWidget *icon_area;
   GdkPixbuf *hi_pix;
+  cairo_surface_t *hi_surf;
   gint       base_sz;
   gint       last_w;
   gint       last_h;
@@ -5010,6 +5037,8 @@ dock_wave_item_free (gpointer data)
   DockWaveItem *item = data;
   if (item == NULL)
     return;
+  if (item->hi_surf != NULL)
+    cairo_surface_destroy (item->hi_surf);
   if (item->hi_pix != NULL)
     g_object_unref (item->hi_pix);
   g_free (item);
@@ -5060,28 +5089,55 @@ dock_update_input_shape (Taskbar *tb)
   if (walloc.width <= 0 || walloc.height <= 0)
     return;
 
-  cairo_rectangle_int_t bar_rect = {
-    0,
-    DOCK_HEADROOM,
-    walloc.width,
-    MAX (1, walloc.height - DOCK_HEADROOM)
-  };
-  cairo_region_t *reg = cairo_region_create_rectangle (&bar_rect);
+  cairo_region_t *reg = cairo_region_create ();
 
-  if (tb->dock_input_expanded && tb->center_box != NULL)
+  /* When auto-hidden, keep an empty input shape so 100% of screen pixels are click-through */
+  if (tb->autohide_prog <= 0.05)
     {
-      GtkAllocation calloc_box;
+      gtk_widget_input_shape_combine_region (tb->window, reg);
+      cairo_region_destroy (reg);
+      return;
+    }
+
+  /* Island 1: Center floating dock icons (with headroom when wave is active) */
+  if (tb->center_box != NULL)
+    {
+      GtkAllocation ca;
       gint cx = 0, cy = 0;
-      gtk_widget_get_allocation (tb->center_box, &calloc_box);
-      if (calloc_box.width > 0 &&
+      gtk_widget_get_allocation (tb->center_box, &ca);
+      if (ca.width > 0 &&
           gtk_widget_translate_coordinates (tb->center_box, tb->window, 0, 0, &cx, &cy))
         {
-          gint rx = MAX (0, cx - 28);
-          gint rw = MIN (walloc.width - rx, calloc_box.width + 56);
+          gint pad = tb->dock_input_expanded ? 28 : 14;
+          gint rx = MAX (0, cx - pad);
+          gint rw = MIN (walloc.width - rx, ca.width + pad * 2);
+          gint ry = tb->dock_input_expanded ? 0 : DOCK_HEADROOM;
+          gint rh = MAX (1, walloc.height - ry);
           if (rw > 0)
             {
-              cairo_rectangle_int_t dock_rect = { rx, 0, rw, walloc.height };
+              cairo_rectangle_int_t dock_rect = { rx, ry, rw, rh };
               cairo_region_union_rectangle (reg, &dock_rect);
+            }
+        }
+    }
+
+  /* Island 2: Compact Quick Settings & Clock pill on the right */
+  if (tb->right_box != NULL)
+    {
+      GtkAllocation ra;
+      gint rx = 0, ry = 0;
+      gtk_widget_get_allocation (tb->right_box, &ra);
+      if (ra.width > 0 &&
+          gtk_widget_translate_coordinates (tb->right_box, tb->window, 0, 0, &rx, &ry))
+        {
+          gint x0 = MAX (0, rx - 6);
+          gint w0 = MIN (walloc.width - x0, ra.width + 12);
+          gint y0 = MAX (DOCK_HEADROOM, ry - 4);
+          gint h0 = MAX (1, walloc.height - y0);
+          if (w0 > 0)
+            {
+              cairo_rectangle_int_t pill_rect = { x0, y0, w0, h0 };
+              cairo_region_union_rectangle (reg, &pill_rect);
             }
         }
     }
@@ -5134,6 +5190,16 @@ on_dock_icon_draw (GtkWidget *area, cairo_t *cr, gpointer user_data)
   gdouble rh = (gdouble) ph * s;
   gdouble ox = dx + (draw_sz - rw) * 0.5;
   gdouble oy = dy + (draw_sz - rh) * 0.5;
+
+  if (item->hi_surf != NULL)
+    {
+      cairo_save (cr);
+      cairo_translate (cr, ox, oy + 1.5);
+      cairo_scale (cr, s, s);
+      cairo_set_source_rgba (cr, 0.0, 0.0, 0.0, 0.52);
+      cairo_mask_surface (cr, item->hi_surf, 0.0, 0.0);
+      cairo_restore (cr);
+    }
 
   cairo_save (cr);
   cairo_translate (cr, ox, oy);
@@ -5219,7 +5285,9 @@ on_dock_wave_tick (gpointer user_data)
 
   gdouble y_min = tb->dock_hovering ? 0.0 : (gdouble) DOCK_HEADROOM;
   gdouble y_max = (gdouble) (walloc.height + 4);
-  gboolean in_dock = (!any_other_flyout_visible (tb) &&
+  gboolean in_dock = (tb->autohide_shown &&
+                      tb->autohide_prog > 0.30 &&
+                      !any_other_flyout_visible (tb) &&
                       calloc_box.width > 0 &&
                       rel_x >= (gdouble) (cx - 18) &&
                       rel_x <= (gdouble) (cx + calloc_box.width + 18) &&
@@ -5428,6 +5496,7 @@ dock_wave_attach_button (Taskbar *tb, GtkWidget *btn, GdkPixbuf *hi_pix,
   item->tb = tb;
   item->btn = btn;
   item->hi_pix = use_pix;
+  item->hi_surf = gdk_cairo_surface_create_from_pixbuf (use_pix, 1, NULL);
   item->base_sz = base_sz;
   item->last_w = base_sz;
   item->last_h = base_sz;
@@ -5522,6 +5591,174 @@ on_dock_apps_child_added (GtkContainer *container, GtkWidget *child, gpointer us
 {
   (void) container;
   dock_wave_ensure_app_button ((Taskbar *) user_data, child);
+}
+
+/* ---------- Smooth Full-Screen Auto-Hide Engine ---------- */
+static void
+autohide_get_monitor_geom (Taskbar *tb, GdkRectangle *geom)
+{
+  geom->x = 0;
+  geom->y = 0;
+  geom->width = 1920;
+  geom->height = 1080;
+
+  GdkDisplay *display = gdk_display_get_default ();
+  if (display == NULL)
+    return;
+
+  GdkMonitor *mon = NULL;
+  if (tb != NULL && tb->window != NULL)
+    {
+      GdkWindow *gwin = gtk_widget_get_window (tb->window);
+      if (gwin != NULL)
+        mon = gdk_display_get_monitor_at_window (display, gwin);
+    }
+  if (mon == NULL)
+    mon = gdk_display_get_primary_monitor (display);
+  if (mon == NULL)
+    mon = gdk_display_get_monitor (display, 0);
+  if (mon != NULL)
+    gdk_monitor_get_geometry (mon, geom);
+}
+
+static gboolean
+on_autohide_anim_tick (gpointer user_data)
+{
+  Taskbar *tb = user_data;
+  if (tb == NULL || tb->window == NULL)
+    {
+      if (tb != NULL)
+        tb->autohide_anim_id = 0;
+      return G_SOURCE_REMOVE;
+    }
+
+  gdouble target = tb->autohide_target ? 1.0 : 0.0;
+  gdouble step = tb->autohide_target ? 0.14 : 0.095;
+
+  if (tb->autohide_prog < target)
+    tb->autohide_prog = MIN (target, tb->autohide_prog + step);
+  else if (tb->autohide_prog > target)
+    tb->autohide_prog = MAX (target, tb->autohide_prog - step);
+
+  gdouble p = CLAMP (tb->autohide_prog, 0.0, 1.0);
+  gdouble s = p * p * (3.0 - 2.0 * p); /* smoothstep */
+
+  GdkRectangle geom;
+  autohide_get_monitor_geom (tb, &geom);
+  gint win_h = BAR_HEIGHT + DOCK_HEADROOM;
+  gint show_y = geom.y + geom.height - win_h - BOTTOM_GAP;
+  gint slide_px = (gint) ((1.0 - s) * 38.0 + 0.5);
+
+  gtk_window_move (GTK_WINDOW (tb->window), geom.x + SIDE_MARGIN, show_y + slide_px);
+  gtk_widget_set_opacity (tb->window, s);
+  dock_update_input_shape (tb);
+
+  if (p == target)
+    {
+      tb->autohide_anim_id = 0;
+      return G_SOURCE_REMOVE;
+    }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+on_autohide_poll (gpointer user_data)
+{
+  Taskbar *tb = user_data;
+  if (tb == NULL || tb->window == NULL)
+    return G_SOURCE_CONTINUE;
+
+  GdkDisplay *display = gtk_widget_get_display (tb->window);
+  GdkSeat *seat = display != NULL ? gdk_display_get_default_seat (display) : NULL;
+  GdkDevice *pointer = seat != NULL ? gdk_seat_get_pointer (seat) : NULL;
+  if (pointer == NULL)
+    return G_SOURCE_CONTINUE;
+
+  GdkRectangle geom;
+  autohide_get_monitor_geom (tb, &geom);
+
+  gint px = -9999, py = -9999;
+  gdk_device_get_position (pointer, NULL, &px, &py);
+  gint64 now = g_get_monotonic_time ();
+
+  gboolean is_fullscreen = FALSE;
+  if (tb->screen != NULL)
+    {
+      WnckWindow *active = wnck_screen_get_active_window (tb->screen);
+      if (active != NULL && wnck_window_is_fullscreen (active))
+        is_fullscreen = TRUE;
+    }
+
+  gboolean flyout_open =
+    tb->ctx_menu_open ||
+    (tb->start_menu != NULL && gtk_widget_get_visible (tb->start_menu)) ||
+    (tb->notif_win != NULL && gtk_widget_get_visible (tb->notif_win)) ||
+    (tb->kbd_win != NULL && gtk_widget_get_visible (tb->kbd_win)) ||
+    (tb->task_view_win != NULL && gtk_widget_get_visible (tb->task_view_win)) ||
+    (tb->hover_win != NULL && gtk_widget_get_visible (tb->hover_win));
+
+  gboolean in_x = (px >= geom.x && px < geom.x + geom.width);
+  gint bottom = geom.y + geom.height;
+  gboolean want_show = FALSE;
+
+  if (flyout_open)
+    {
+      want_show = TRUE;
+      tb->autohide_leave_us = 0;
+    }
+  else if (is_fullscreen)
+    {
+      want_show = FALSE;
+      tb->autohide_leave_us = 0;
+    }
+  else if (now < tb->autohide_grace_until)
+    {
+      want_show = TRUE;
+    }
+  else if (!tb->autohide_target)
+    {
+      /* Reveal when pointer touches the bottom 4px edge of the screen */
+      if (in_x && py >= bottom - 4 && py <= bottom + 2)
+        {
+          want_show = TRUE;
+          tb->autohide_leave_us = 0;
+        }
+    }
+  else
+    {
+      gint keep_h = tb->dock_hovering ? (BAR_HEIGHT + DOCK_HEADROOM + 8) : (BAR_HEIGHT + 10);
+      if (in_x && py >= bottom - keep_h && py <= bottom + 2)
+        {
+          want_show = TRUE;
+          tb->autohide_leave_us = 0;
+        }
+      else
+        {
+          if (tb->autohide_leave_us == 0)
+            tb->autohide_leave_us = now;
+          if ((now - tb->autohide_leave_us) < 380000)
+            want_show = TRUE;
+          else
+            want_show = FALSE;
+        }
+    }
+
+  if (want_show != tb->autohide_target)
+    {
+      tb->autohide_target = want_show;
+      tb->autohide_shown = want_show;
+      if (!want_show)
+        {
+          hide_hover_preview (tb);
+          hide_stale_tooltips (tb);
+        }
+      if (tb->autohide_anim_id == 0)
+        tb->autohide_anim_id = g_timeout_add (16, on_autohide_anim_tick, tb);
+      if (want_show)
+        dock_wave_kick (tb);
+    }
+
+  return G_SOURCE_CONTINUE;
 }
 
 static void
@@ -5619,10 +5856,11 @@ main (int argc, char **argv)
   g_signal_connect (tb->apps_box, "drag-data-received", G_CALLBACK (on_apps_box_drag_data_received), tb);
   gtk_box_pack_start (GTK_BOX (center), tb->apps_box, FALSE, FALSE, 0);
 
-  /* Right cluster: Keyboard layout -> Quick Settings -> Clock (locked still inside 54px bar) */
-  GtkWidget *right = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  /* Right cluster: Compact frosted pill for Keyboard -> Quick Settings -> Clock -> Show Desktop */
+  GtkWidget *right = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
+  tb->right_box = right;
+  gtk_style_context_add_class (gtk_widget_get_style_context (right), "tb-right-pill");
   gtk_widget_set_valign (right, GTK_ALIGN_END);
-  gtk_widget_set_size_request (right, -1, BAR_HEIGHT);
   gtk_box_pack_end (GTK_BOX (tb->bar), right, FALSE, FALSE, 0);
 
   gtk_box_pack_start (GTK_BOX (right), build_kbd_button (tb), FALSE, FALSE, 0);
@@ -5702,9 +5940,15 @@ main (int argc, char **argv)
   }
   attach_tooltip_guard_recursive (tb->bar, tb);
 
+  tb->autohide_shown = TRUE;
+  tb->autohide_target = TRUE;
+  tb->autohide_prog = 1.0;
+  tb->autohide_grace_until = g_get_monotonic_time () + 1800000;
+
   gtk_widget_show_all (tb->window);
   sync_pinned_visibility (tb);
   dock_update_input_shape (tb);
+  tb->autohide_poll_id = g_timeout_add (70, on_autohide_poll, tb);
   g_unix_signal_add (SIGUSR1, on_sigusr1_toggle_start, tb);
   gtk_main ();
   return 0;
