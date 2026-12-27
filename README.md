@@ -44,3 +44,17 @@ pkill -x win11-taskbar; nohup ~/.local/bin/win11-taskbar >/dev/null 2>&1 &
 - **Toggle Start Menu (Shortcut):** Bind your Super key or shortcut to `pkill -USR1 -x win11-taskbar`.
 - **Quick Settings Button:** Triggers `xfce4-panel --plugin-event=win11-quicksettings:toggle` (designed to pair with `win11-quicksettings-xfce`).
 - **Compositor Requirement:** Enable the Xfwm4 compositor (*Settings → Window Manager Tweaks → Compositor*) for rounded RGBA transparency and live `XComposite` thumbnails.
+
+<!-- BEGIN XFCE-DOCK-SHADOW-FIX -->
+## Xfce Post-Install: Remove Faint Horizontal Lines Above the Dock
+
+Because this taskbar uses a transparent floating window with headroom for the macOS magnification wave, Xfwm4's default dock shadow renders as faint edge-to-edge horizontal lines across the desktop.
+
+Disable Xfwm4 dock shadows permanently with:
+
+```bash
+xfconf-query -c xfwm4 -p /general/show_dock_shadow -n -t bool -s false
+```
+
+*(GUI equivalent: **Settings → Window Manager Tweaks → Compositor → uncheck "Show shadows under dock windows"**.)*
+<!-- END XFCE-DOCK-SHADOW-FIX -->
