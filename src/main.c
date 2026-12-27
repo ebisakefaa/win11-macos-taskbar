@@ -5005,13 +5005,15 @@ static void
 load_css (void)
 {
   GtkCssProvider *provider = gtk_css_provider_new ();
-  gchar *path = g_build_filename (g_get_home_dir (), ".local/share/win11-taskbar/style.css", NULL);
+  const gchar *sys_path = "/usr/local/share/win11-taskbar/style.css";
+  gchar *user_path = g_build_filename (g_get_home_dir (), ".local/share/win11-taskbar/style.css", NULL);
+  const gchar *path = g_file_test (sys_path, G_FILE_TEST_IS_REGULAR) ? sys_path : user_path;
   gtk_css_provider_load_from_path (provider, path, NULL);
   gtk_style_context_add_provider_for_screen (
       gdk_screen_get_default (),
       GTK_STYLE_PROVIDER (provider),
       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  g_free (path);
+  g_free (user_path);
   g_object_unref (provider);
 }
 
