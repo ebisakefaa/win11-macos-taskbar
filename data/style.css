@@ -1,0 +1,851 @@
+window.taskbar-window,
+window.start-menu-window,
+window.notif-cal-window,
+window.kbd-menu-window,
+window.task-view-window,
+window.hover-preview-window {
+  background-color: transparent;
+}
+
+.taskbar-bar {
+  background-color: rgba(24, 24, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 0 0 0 12px;
+}
+
+.tb-btn {
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 4px 8px;
+  min-width: 44px;
+  min-height: 40px;
+  color: #f3f3f3;
+  box-shadow: none;
+  transition: background-color 140ms ease;
+}
+
+.tb-btn:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.tb-btn:active,
+.tb-btn.active {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.tb-search {
+  background-color: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  color: #f5f5f5;
+  padding: 3px 12px;
+  min-width: 170px;
+  min-height: 28px;
+  font-size: 12px;
+  margin: 4px 4px;
+}
+
+.tb-app-indicator {
+  min-height: 3px;
+  min-width: 0px;
+  border-radius: 2px;
+  background-color: transparent;
+  margin-top: 2px;
+}
+
+.tb-btn.running .tb-app-indicator {
+  min-width: 8px;
+  background-color: rgba(255, 255, 255, 0.55);
+}
+
+.tb-btn.active .tb-app-indicator {
+  min-width: 18px;
+  background-color: #9b87f5;
+}
+
+.tb-kbd-btn {
+  min-width: 36px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3f3f3;
+  padding: 4px 6px;
+}
+
+.tb-clock-btn {
+  padding: 2px 8px;
+}
+
+.tb-clock {
+  font-size: 11px;
+  color: #f3f3f3;
+}
+
+.tb-qs-btn image {
+  color: #f3f3f3;
+}
+
+/* Windows 11-style Start Menu Flyout (Matched to Quick Settings) */
+.start-menu-outer {
+  background-color: rgba(11, 22, 41, 0.93);
+  background-image: linear-gradient(155deg, rgba(20, 42, 82, 0.93) 0%, rgba(11, 22, 42, 0.95) 55%, rgba(7, 14, 28, 0.96) 100%);
+  border: 1px solid rgba(110, 175, 255, 0.22);
+  border-radius: 12px;
+  color: #eef4ff;
+}
+
+.start-menu-body {
+  padding: 24px 28px 14px 28px;
+}
+
+.start-search {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.16);
+  border-bottom: 2px solid #4cc2ff;
+  border-radius: 6px;
+  color: #eef4ff;
+  padding: 7px 12px;
+  font-size: 13px;
+  margin-bottom: 18px;
+}
+
+.start-section-title {
+  color: #eef4ff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.start-pill-btn {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.14);
+  border-radius: 6px;
+  color: #eef4ff;
+  font-size: 11px;
+  padding: 4px 10px;
+  box-shadow: none;
+  background-image: none;
+}
+
+.start-pill-btn:hover {
+  background-color: rgba(135, 185, 255, 0.16);
+}
+
+.start-tile-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 4px;
+  min-width: 78px;
+  box-shadow: none;
+}
+
+.start-tile-btn:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+}
+
+.start-tile-label {
+  color: #eef4ff;
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.start-rec-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  box-shadow: none;
+}
+
+.start-rec-btn:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+}
+
+.start-rec-title {
+  color: #eef4ff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.start-rec-sub {
+  color: rgba(238, 244, 255, 0.64);
+  font-size: 11px;
+}
+
+.start-app-row {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: #eef4ff;
+  box-shadow: none;
+}
+
+.start-app-row:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+}
+
+/* Footer with Profile + Single Power Button */
+.start-footer {
+  background-color: rgba(5, 11, 22, 0.58);
+  border-top: 1px solid rgba(110, 175, 255, 0.14);
+  border-radius: 0 0 12px 12px;
+  padding: 12px 28px;
+}
+
+.start-user-label {
+  color: #eef4ff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.start-power-trigger {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: #eef4ff;
+  box-shadow: none;
+}
+
+.start-power-trigger:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+}
+
+popover.power-popover,
+popover.kbd-popover {
+  background-color: rgba(11, 22, 41, 0.96);
+  background-image: linear-gradient(155deg, rgba(20, 42, 82, 0.96) 0%, rgba(11, 22, 42, 0.97) 55%, rgba(7, 14, 28, 0.98) 100%);
+  border: 1px solid rgba(110, 175, 255, 0.22);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+.power-menu-item {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 14px;
+  color: #f3f3f3;
+  box-shadow: none;
+}
+
+.power-menu-item:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.power-menu-item.danger:hover {
+  background-color: rgba(220, 60, 60, 0.35);
+}
+
+/* Windows 11 Two-Card Notification & Calendar Flyout (Matched to Quick Settings) */
+.notif-cal-stack {
+  background-color: transparent;
+}
+
+.notif-panel-card,
+.cal-panel-card {
+  border-radius: 12px;
+  border: 1px solid rgba(110, 175, 255, 0.22);
+  color: #eef4ff;
+  background-color: rgba(11, 22, 41, 0.93);
+  background-image: linear-gradient(155deg, rgba(20, 42, 82, 0.93) 0%, rgba(11, 22, 42, 0.95) 55%, rgba(7, 14, 28, 0.96) 100%);
+}
+
+.notif-panel-hdr {
+  padding: 16px 18px 6px 18px;
+}
+
+.notif-panel-title {
+  color: #eef4ff;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.notif-icon-btn {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.14);
+  border-radius: 6px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: #eef4ff;
+  box-shadow: none;
+  background-image: none;
+}
+
+.notif-icon-btn:hover {
+  background-color: rgba(135, 185, 255, 0.16);
+}
+
+.notif-icon-btn.active {
+  background-color: #4cc2ff;
+  border-color: #4cc2ff;
+  color: #061320;
+}
+
+.notif-clear-btn {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.14);
+  border-radius: 6px;
+  color: #eef4ff;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 10px;
+  min-height: 26px;
+  box-shadow: none;
+  background-image: none;
+}
+
+.notif-clear-btn:hover {
+  background-color: rgba(135, 185, 255, 0.16);
+}
+
+.notif-scroll,
+.notif-scroll viewport {
+  background-color: transparent;
+  border: none;
+}
+
+.notif-list-box {
+  padding: 4px 16px 14px 16px;
+}
+
+.notif-card {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.14);
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.notif-summary {
+  color: #eef4ff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.notif-body {
+  color: rgba(238, 244, 255, 0.74);
+  font-size: 11px;
+}
+
+.notif-empty {
+  color: rgba(238, 244, 255, 0.68);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Bottom Calendar Card */
+.cal-header-band {
+  padding: 14px 18px 14px 18px;
+  border-bottom: 1px solid rgba(110, 175, 255, 0.14);
+  background-color: rgba(5, 11, 22, 0.24);
+  border-radius: 12px 12px 0 0;
+}
+
+.cal-clock-jump-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+.cal-big-time {
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 600;
+}
+
+.cal-ampm {
+  color: rgba(238, 244, 255, 0.80);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cal-date-sub {
+  color: rgba(238, 244, 255, 0.72);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.cal-body-section {
+  padding: 14px 16px 12px 16px;
+}
+
+.cal-month-title {
+  color: #eef4ff;
+  font-size: 14px;
+  font-weight: 600;
+  padding-left: 4px;
+}
+
+.cal-nav-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: rgba(238, 244, 255, 0.82);
+  box-shadow: none;
+}
+
+.cal-nav-btn:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+  color: #ffffff;
+}
+
+.cal-weekday {
+  color: rgba(238, 244, 255, 0.90);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 0 6px 0;
+}
+
+.cal-day-btn {
+  background: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: #eef4ff;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.cal-day-btn:hover {
+  background-color: rgba(135, 185, 255, 0.16);
+}
+
+.cal-day-btn.other-month {
+  color: rgba(238, 244, 255, 0.36);
+}
+
+.cal-day-btn.selected {
+  border-color: #4cc2ff;
+  color: #ffffff;
+}
+
+.cal-day-btn.today {
+  background-color: #4cc2ff;
+  border-color: #4cc2ff;
+  color: #061320;
+  font-weight: 700;
+}
+
+.cal-day-btn.today:hover {
+  background-color: #66ccff;
+}
+
+/* Focus Footer Band */
+.cal-focus-footer {
+  min-height: 50px;
+  padding: 8px 16px;
+  background-color: rgba(5, 11, 22, 0.58);
+  border-top: 1px solid rgba(110, 175, 255, 0.14);
+  border-radius: 0 0 12px 12px;
+}
+
+.cal-focus-step-btn {
+  background-color: rgba(135, 185, 255, 0.08);
+  border: 1px solid rgba(135, 185, 255, 0.14);
+  border-radius: 6px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  color: #eef4ff;
+  font-size: 15px;
+  font-weight: 500;
+  box-shadow: none;
+  background-image: none;
+}
+
+.cal-focus-step-btn:hover {
+  background-color: rgba(135, 185, 255, 0.16);
+}
+
+.cal-focus-step-btn:disabled {
+  opacity: 0.42;
+}
+
+.cal-focus-dur {
+  color: #eef4ff;
+  font-size: 13px;
+  min-width: 64px;
+}
+
+.cal-focus-start-btn {
+  background-color: rgba(135, 185, 255, 0.10);
+  border: 1px solid rgba(135, 185, 255, 0.16);
+  border-radius: 6px;
+  padding: 5px 14px;
+  min-height: 30px;
+  color: #eef4ff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+  background-image: none;
+}
+
+.cal-focus-start-btn:hover {
+  background-color: rgba(135, 185, 255, 0.18);
+}
+
+.cal-focus-start-btn.active {
+  background-color: #4cc2ff;
+  border-color: #4cc2ff;
+  color: #061320;
+}
+
+.kbd-menu-outer {
+  background-color: rgba(34, 36, 46, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+.tb-show-desktop {
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
+  min-width: 12px;
+  min-height: 54px;
+  padding: 0;
+  margin: 0 0 0 6px;
+  box-shadow: none;
+}
+
+.tb-show-desktop:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* Windows 11-style Full-Screen Task View & Virtual Desktops */
+.tv-backdrop {
+  background-color: rgba(12, 16, 26, 0.74);
+}
+
+.tv-scroll,
+.tv-scroll viewport {
+  background-color: transparent;
+  border: none;
+}
+
+.tv-windows-area {
+  padding: 36px 40px 24px 40px;
+}
+
+.tv-empty-label {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.tv-win-card {
+  background-color: rgba(34, 38, 50, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.tv-win-card:hover {
+  background-color: rgba(48, 53, 70, 0.94);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.tv-win-card.active {
+  border-color: rgba(155, 135, 245, 0.76);
+}
+
+.tv-win-hdr {
+  padding: 0 2px;
+}
+
+.tv-win-title {
+  color: #f5f5f7;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.tv-ws-dock {
+  background-color: rgba(26, 30, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+
+.tv-ws-tile {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.tv-ws-tile:hover,
+.tv-ws-tile.previewing {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.tv-ws-tile.active {
+  background-color: rgba(255, 255, 255, 0.13);
+  border-color: rgba(155, 135, 245, 0.82);
+}
+
+.tv-ws-label {
+  color: #f3f3f3;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tv-ws-close {
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 5px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.tv-ws-close:hover {
+  background-color: rgba(232, 17, 35, 0.88);
+  color: #ffffff;
+}
+
+.tv-ws-thumb-btn {
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+  box-shadow: none;
+}
+
+.tv-ws-add-btn {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  min-width: 216px;
+  min-height: 122px;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 28px;
+  font-weight: 300;
+  box-shadow: none;
+}
+
+.tv-ws-add-btn:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.30);
+}
+
+.start-app-row.selected {
+  background-color: rgba(76, 194, 255, 0.22);
+  border: 1px solid rgba(76, 194, 255, 0.36);
+  border-radius: 6px;
+}
+
+/* Multi-window grouped icon cue */
+.tb-btn.running.multi {
+  background-color: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.tb-btn.running.multi .tb-app-indicator {
+  min-width: 14px;
+  background-color: rgba(255, 255, 255, 0.78);
+}
+
+.tb-btn.active.multi .tb-app-indicator {
+  min-width: 22px;
+  background-color: #9b87f5;
+}
+
+/* Windows 11-style Hover Preview Cards & Overflow List */
+.hover-card-outer {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 12px 16px 18px 16px;
+}
+
+.hover-card-outer.list-mode {
+  margin: 12px 16px 18px 16px;
+  padding: 8px;
+  background-color: rgba(11, 22, 41, 0.94);
+  background-image: linear-gradient(155deg, rgba(20, 42, 82, 0.94) 0%, rgba(11, 22, 42, 0.96) 55%, rgba(7, 14, 28, 0.97) 100%);
+  border: 1px solid rgba(120, 185, 255, 0.24);
+  border-radius: 12px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.54),
+              0 2px 6px rgba(0, 0, 0, 0.34),
+              inset 0 1px 0 rgba(190, 222, 255, 0.16);
+}
+
+.hover-win-row {
+  background-color: rgba(135, 185, 255, 0.05);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 2px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.hover-win-row:hover {
+  background-color: rgba(135, 185, 255, 0.14);
+  border-color: rgba(135, 185, 255, 0.22);
+}
+
+.hover-win-row.active {
+  background-color: rgba(76, 194, 255, 0.16);
+  border-color: rgba(76, 194, 255, 0.45);
+}
+
+.hover-win-main {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 8px;
+  box-shadow: none;
+}
+
+.hover-win-title {
+  color: #eef4ff;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.hover-win-close {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  color: rgba(238, 244, 255, 0.68);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.hover-win-close:hover {
+  background-color: rgba(232, 17, 35, 0.92);
+  color: #ffffff;
+}
+
+.hover-win-close:active {
+  background-color: rgba(196, 16, 30, 0.96);
+  color: #ffffff;
+}
+
+/* Floating Frosted Glass Thumbnail Cards */
+.hover-thumb-card {
+  background-color: rgba(11, 22, 41, 0.93);
+  background-image: linear-gradient(155deg, rgba(22, 46, 88, 0.94) 0%, rgba(12, 23, 44, 0.95) 55%, rgba(7, 15, 30, 0.97) 100%);
+  border: 1px solid rgba(120, 185, 255, 0.24);
+  border-radius: 12px;
+  padding: 10px 10px 10px 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.56),
+              0 2px 6px rgba(0, 0, 0, 0.36),
+              inset 0 1px 0 rgba(190, 222, 255, 0.16);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.hover-thumb-card:hover {
+  background-image: linear-gradient(155deg, rgba(28, 56, 106, 0.96) 0%, rgba(15, 29, 54, 0.97) 55%, rgba(9, 19, 38, 0.98) 100%);
+  border-color: rgba(135, 200, 255, 0.44);
+}
+
+.hover-thumb-card.active {
+  border-color: rgba(76, 194, 255, 0.62);
+}
+
+.hover-thumb-card.active:hover {
+  border-color: rgba(102, 208, 255, 0.85);
+}
+
+.hover-thumb-hdr {
+  padding: 0 2px;
+}
+
+.hover-thumb-title-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  padding: 2px 4px;
+  min-height: 24px;
+  box-shadow: none;
+}
+
+.hover-thumb-title {
+  color: #eef4ff;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.hover-thumb-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* BEGIN MACOS-DOCK-WAVE */
+.taskbar-bar-content {
+  background-color: transparent;
+  border: none;
+  padding: 0 0 0 12px;
+}
+
+.tb-btn.tb-dock-btn {
+  background: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 10px;
+  padding: 4px 6px 4px 6px;
+  margin-bottom: 2px;
+  min-width: 42px;
+  min-height: 44px;
+  box-shadow: none;
+  transition: none;
+}
+
+.tb-btn.tb-dock-btn:hover,
+.tb-btn.tb-dock-btn:active,
+.tb-btn.tb-dock-btn.active,
+.tb-btn.tb-dock-btn.running.multi {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.tb-btn.tb-dock-btn.tb-dock-sys-start {
+  padding-bottom: 10px;
+}
+
+.tb-btn.tb-dock-btn.tb-dock-sys-tv {
+  padding-bottom: 12px;
+}
+
+.tb-btn.tb-dock-btn.active .tb-app-indicator {
+  min-width: 20px;
+  background-color: #9b87f5;
+  box-shadow: 0 0 8px rgba(155, 135, 245, 0.85);
+}
+/* END MACOS-DOCK-WAVE */
