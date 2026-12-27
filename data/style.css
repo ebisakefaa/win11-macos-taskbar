@@ -934,3 +934,21 @@ popover.kbd-popover {
               0 1px 4px rgba(0, 0, 0, 0.85);
 }
 /* END FLOATING-TRANSPARENT-PILL */
+
+/* BEGIN FLUSH-RIGHT-EDGE */
+.taskbar-bar, .taskbar-bar-content {
+  padding-right: 0px;
+  margin-right: 0px;
+}
+
+.tb-right-pill {
+  margin-right: 0px;
+  padding-right: 4px;
+}
+
+.tb-show-desktop {
+  min-width: 10px;
+  margin-right: 0px;
+  padding: 0px;
+}
+/* END FLUSH-RIGHT-EDGE */
