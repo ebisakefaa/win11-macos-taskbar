@@ -4,6 +4,8 @@
 #include <gio/gio.h>
 #include <libwnck/libwnck.h>
 #include <X11/Xatom.h>
+#include <dlfcn.h>
+#include <X11/Xutil.h>
 #include <string.h>
 #include <time.h>
 #include <glib-unix.h>
@@ -5765,6 +5767,217 @@ is_quicksettings_visible (Taskbar *tb)
   return found;
 }
 
+typedef void  (*XShapeCombineRectanglesFn) (Display *, Window, int, int, int, void *, int, int, int);
+typedef void *(*XShapeGetRectanglesFn) (Display *, Window, int, int *, int *);
+
+static gboolean
+x11_window_matches_headless_panel (Display *dpy,
+                                   Atom     a_role,
+                                   Atom     a_wtype,
+                                   Atom     a_dock,
+                                   Window   w)
+{
+  XWindowAttributes attr;
+  if (!XGetWindowAttributes (dpy, w, &attr) || attr.map_state != IsViewable)
+    return FALSE;
+  if (attr.width <= 0 || attr.height <= 0 || attr.width > 240 || attr.height > 100)
+    return FALSE;
+
+  XClassHint hint = { NULL, NULL };
+  gboolean is_panel_class = FALSE;
+  if (XGetClassHint (dpy, w, &hint))
+    {
+      if (hint.res_name != NULL && strcmp (hint.res_name, "xfce4-panel") == 0)
+        is_panel_class = TRUE;
+      if (hint.res_name != NULL)
+        XFree (hint.res_name);
+      if (hint.res_class != NULL)
+        XFree (hint.res_class);
+    }
+  if (!is_panel_class)
+    return FALSE;
+
+  Atom type = None;
+  int fmt = 0;
+  unsigned long nitems = 0, after = 0;
+  unsigned char *prop = NULL;
+  gboolean role_ok = FALSE;
+  if (XGetWindowProperty (dpy, w, a_role, 0, 32, False, AnyPropertyType,
+                          &type, &fmt, &nitems, &after, &prop) == Success &&
+      prop != NULL)
+    {
+      if (fmt == 8 && nitems >= 5 && memcmp (prop, "Panel", 5) == 0 &&
+          (nitems == 5 || prop[5] == '\0'))
+        role_ok = TRUE;
+      XFree (prop);
+    }
+  if (!role_ok)
+    return FALSE;
+
+  type = None;
+  fmt = 0;
+  nitems = 0;
+  after = 0;
+  prop = NULL;
+  gboolean dock_ok = FALSE;
+  if (XGetWindowProperty (dpy, w, a_wtype, 0, 16, False, XA_ATOM,
+                          &type, &fmt, &nitems, &after, &prop) == Success &&
+      prop != NULL)
+    {
+      if (fmt == 32)
+        {
+          for (unsigned long i = 0; i < nitems; i++)
+            {
+              Atom atom_val = None;
+              memcpy (&atom_val, prop + i * sizeof (Atom), sizeof (Atom));
+              if (atom_val == a_dock)
+                {
+                  dock_ok = TRUE;
+                  break;
+                }
+            }
+        }
+      XFree (prop);
+    }
+  return dock_ok;
+}
+
+static void
+clear_panel_input_shape (Display                  *dpy,
+                         Window                    w,
+                         XShapeGetRectanglesFn     fn_get,
+                         XShapeCombineRectanglesFn fn_combine)
+{
+  int cnt = 0, order = 0;
+  void *rects = fn_get (dpy, w, 2 /* ShapeInput */, &cnt, &order);
+  if (rects != NULL)
+    XFree (rects);
+  if (cnt > 0)
+    {
+      fn_combine (dpy, w, 2 /* ShapeInput */, 0, 0, NULL, 0, 0 /* ShapeSet */, 0 /* Unsorted */);
+      XFlush (dpy);
+    }
+}
+
+static gboolean
+scan_qs_host_tree (Display                  *dpy,
+                   Atom                      a_role,
+                   Atom                      a_wtype,
+                   Atom                      a_dock,
+                   Window                    w,
+                   int                       depth,
+                   XShapeGetRectanglesFn     fn_get,
+                   XShapeCombineRectanglesFn fn_combine)
+{
+  if (depth > 0 && x11_window_matches_headless_panel (dpy, a_role, a_wtype, a_dock, w))
+    {
+      clear_panel_input_shape (dpy, w, fn_get, fn_combine);
+      return TRUE;
+    }
+  if (depth >= 2)
+    return FALSE;
+
+  Window r_ret = None, p_ret = None;
+  Window *children = NULL;
+  unsigned int nchildren = 0;
+  gboolean found = FALSE;
+  if (XQueryTree (dpy, w, &r_ret, &p_ret, &children, &nchildren) && children != NULL)
+    {
+      for (unsigned int i = 0; i < nchildren; i++)
+        {
+          if (scan_qs_host_tree (dpy, a_role, a_wtype, a_dock, children[i],
+                                 depth + 1, fn_get, fn_combine))
+            found = TRUE;
+        }
+      XFree (children);
+    }
+  return found;
+}
+
+static void
+ensure_qs_host_clickthrough (Taskbar *tb)
+{
+  static gint64 next_check_us = 0;
+  gint64 now = g_get_monotonic_time ();
+  if (now < next_check_us)
+    return;
+  next_check_us = now + 1500000;
+
+  static gboolean loaded = FALSE;
+  static XShapeGetRectanglesFn fn_get = NULL;
+  static XShapeCombineRectanglesFn fn_combine = NULL;
+  if (!loaded)
+    {
+      loaded = TRUE;
+      void *h = dlopen ("libXext.so.6", RTLD_LAZY);
+      if (h != NULL)
+        {
+          void *s_get = dlsym (h, "XShapeGetRectangles");
+          void *s_comb = dlsym (h, "XShapeCombineRectangles");
+          if (s_get != NULL && s_comb != NULL)
+            {
+              memcpy (&fn_get, &s_get, sizeof (fn_get));
+              memcpy (&fn_combine, &s_comb, sizeof (fn_combine));
+            }
+        }
+    }
+  if (fn_get == NULL || fn_combine == NULL || tb == NULL || tb->window == NULL)
+    return;
+
+  GdkWindow *gwin = gtk_widget_get_window (tb->window);
+  if (gwin == NULL)
+    return;
+
+  GdkDisplay *gdk_dpy = gdk_window_get_display (gwin);
+  Display *dpy = GDK_WINDOW_XDISPLAY (gwin);
+  if (dpy == NULL)
+    return;
+
+  static Atom a_role = None, a_wtype = None, a_dock = None, a_clients = None;
+  if (a_role == None)
+    a_role = XInternAtom (dpy, "WM_WINDOW_ROLE", False);
+  if (a_wtype == None)
+    a_wtype = XInternAtom (dpy, "_NET_WM_WINDOW_TYPE", False);
+  if (a_dock == None)
+    a_dock = XInternAtom (dpy, "_NET_WM_WINDOW_TYPE_DOCK", False);
+  if (a_clients == None)
+    a_clients = XInternAtom (dpy, "_NET_CLIENT_LIST", False);
+
+  Window root = DefaultRootWindow (dpy);
+  gboolean found = FALSE;
+
+  gdk_x11_display_error_trap_push (gdk_dpy);
+
+  Atom type = None;
+  int fmt = 0;
+  unsigned long nitems = 0, after = 0;
+  unsigned char *prop = NULL;
+  if (XGetWindowProperty (dpy, root, a_clients, 0, 1024, False, XA_WINDOW,
+                          &type, &fmt, &nitems, &after, &prop) == Success &&
+      prop != NULL)
+    {
+      if (fmt == 32)
+        {
+          for (unsigned long i = 0; i < nitems; i++)
+            {
+              Window w = None;
+              memcpy (&w, prop + i * sizeof (Window), sizeof (Window));
+              if (x11_window_matches_headless_panel (dpy, a_role, a_wtype, a_dock, w))
+                {
+                  clear_panel_input_shape (dpy, w, fn_get, fn_combine);
+                  found = TRUE;
+                }
+            }
+        }
+      XFree (prop);
+    }
+
+  if (!found)
+    scan_qs_host_tree (dpy, a_role, a_wtype, a_dock, root, 0, fn_get, fn_combine);
+
+  gdk_x11_display_error_trap_pop_ignored (gdk_dpy);
+}
+
 static gboolean
 on_autohide_poll (gpointer user_data)
 {
@@ -5792,6 +6005,8 @@ on_autohide_poll (gpointer user_data)
       if (active != NULL && wnck_window_is_fullscreen (active))
         is_fullscreen = TRUE;
     }
+
+  ensure_qs_host_clickthrough (tb);
 
   gboolean flyout_open =
     tb->ctx_menu_open ||
