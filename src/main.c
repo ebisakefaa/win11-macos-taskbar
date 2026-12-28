@@ -5680,6 +5680,92 @@ on_autohide_anim_tick (gpointer user_data)
 }
 
 static gboolean
+x11_window_has_qs_role (Display *dpy, Atom a_role, Window w)
+{
+  XWindowAttributes attr;
+  if (!XGetWindowAttributes (dpy, w, &attr) || attr.map_state != IsViewable)
+    return FALSE;
+
+  Atom type = None;
+  int fmt = 0;
+  unsigned long nitems = 0, after = 0;
+  unsigned char *prop = NULL;
+  gboolean match = FALSE;
+
+  if (XGetWindowProperty (dpy, w, a_role, 0, 64, False, AnyPropertyType,
+                          &type, &fmt, &nitems, &after, &prop) == Success &&
+      prop != NULL)
+    {
+      if (fmt == 8 && nitems >= 19 &&
+          memcmp (prop, "win11-quicksettings", 19) == 0)
+        match = TRUE;
+      XFree (prop);
+    }
+  return match;
+}
+
+static gboolean
+is_quicksettings_visible (Taskbar *tb)
+{
+  if (tb == NULL || tb->window == NULL)
+    return FALSE;
+
+  GdkWindow *gwin = gtk_widget_get_window (tb->window);
+  if (gwin == NULL)
+    return FALSE;
+
+  GdkDisplay *gdk_dpy = gdk_window_get_display (gwin);
+  Display *dpy = GDK_WINDOW_XDISPLAY (gwin);
+  if (dpy == NULL)
+    return FALSE;
+
+  static Atom a_role = None;
+  static Atom a_clients = None;
+  if (a_role == None)
+    a_role = XInternAtom (dpy, "WM_WINDOW_ROLE", False);
+  if (a_clients == None)
+    a_clients = XInternAtom (dpy, "_NET_CLIENT_LIST", False);
+
+  Window root = DefaultRootWindow (dpy);
+  gboolean found = FALSE;
+
+  gdk_x11_display_error_trap_push (gdk_dpy);
+
+  Atom type = None;
+  int fmt = 0;
+  unsigned long nitems = 0, after = 0;
+  unsigned char *prop = NULL;
+  if (XGetWindowProperty (dpy, root, a_clients, 0, 1024, False, XA_WINDOW,
+                          &type, &fmt, &nitems, &after, &prop) == Success &&
+      prop != NULL)
+    {
+      if (fmt == 32)
+        {
+          Window *wins = (Window *) prop;
+          for (unsigned long i = 0; i < nitems && !found; i++)
+            found = x11_window_has_qs_role (dpy, a_role, wins[i]);
+        }
+      XFree (prop);
+    }
+
+  if (!found)
+    {
+      Window r_ret = None, p_ret = None;
+      Window *children = NULL;
+      unsigned int nchildren = 0;
+      if (XQueryTree (dpy, root, &r_ret, &p_ret, &children, &nchildren) && children != NULL)
+        {
+          for (unsigned int i = 0; i < nchildren && !found; i++)
+            found = x11_window_has_qs_role (dpy, a_role, children[i]);
+          XFree (children);
+        }
+    }
+
+  gdk_x11_display_error_trap_pop_ignored (gdk_dpy);
+  return found;
+}
+
+static gboolean
 on_autohide_poll (gpointer user_data)
 {
   Taskbar *tb = user_data;
@@ -5709,6 +5795,7 @@ on_autohide_poll (gpointer user_data)
 
   gboolean flyout_open =
     tb->ctx_menu_open ||
+    is_quicksettings_visible (tb) ||
     (tb->start_menu != NULL && gtk_widget_get_visible (tb->start_menu)) ||
     (tb->notif_win != NULL && gtk_widget_get_visible (tb->notif_win)) ||
     (tb->kbd_win != NULL && gtk_widget_get_visible (tb->kbd_win)) ||
