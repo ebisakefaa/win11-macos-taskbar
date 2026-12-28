@@ -3978,12 +3978,25 @@ show_start_menu (Taskbar *tb, const gchar *initial_query)
   GdkRectangle geom;
   gdk_monitor_get_geometry (monitor, &geom);
 
-  gint mx = geom.x + (geom.width - MENU_WIDTH) / 2;
-  gint my = geom.y + geom.height - BAR_HEIGHT - BOTTOM_GAP - MENU_HEIGHT - 10;
+  gtk_window_set_position (GTK_WINDOW (tb->start_menu), GTK_WIN_POS_NONE);
+  gtk_window_set_gravity (GTK_WINDOW (tb->start_menu), GDK_GRAVITY_NORTH_WEST);
+  gtk_widget_show_all (tb->start_menu);
+
+  GtkRequisition min_req, nat_req;
+  gtk_widget_get_preferred_size (tb->start_menu, &min_req, &nat_req);
+  gint cur_w = 0, cur_h = 0;
+  gtk_window_get_size (GTK_WINDOW (tb->start_menu), &cur_w, &cur_h);
+  gint actual_w = MAX (cur_w, MAX (nat_req.width, MENU_WIDTH));
+  gint actual_h = MAX (cur_h, MAX (nat_req.height, MENU_HEIGHT));
+
+  gint mx = geom.x + (geom.width - actual_w) / 2;
+  gint my = geom.y + geom.height - BAR_HEIGHT - BOTTOM_GAP - actual_h - 10;
+  if (my < geom.y + 10)
+    my = geom.y + 10;
 
   gtk_window_move (GTK_WINDOW (tb->start_menu), mx, my);
-  gtk_widget_show_all (tb->start_menu);
   gtk_window_present (GTK_WINDOW (tb->start_menu));
+  gtk_window_move (GTK_WINDOW (tb->start_menu), mx, my);
 
   if (initial_query && initial_query[0] != '\0')
     {
@@ -4941,10 +4954,13 @@ rebuild_task_view (Taskbar *tb, gint select_ws)
   gtk_container_add (GTK_CONTAINER (tb->task_view_win), backdrop);
   populate_tv_windows (tb, tb->tv_selected_ws);
 
+  gtk_window_set_position (GTK_WINDOW (tb->task_view_win), GTK_WIN_POS_NONE);
+  gtk_window_set_gravity (GTK_WINDOW (tb->task_view_win), GDK_GRAVITY_NORTH_WEST);
   gtk_window_resize (GTK_WINDOW (tb->task_view_win), tv_w, tv_h);
   gtk_window_move (GTK_WINDOW (tb->task_view_win), geom.x, geom.y);
   gtk_widget_show_all (tb->task_view_win);
   gtk_window_present (GTK_WINDOW (tb->task_view_win));
+  gtk_window_move (GTK_WINDOW (tb->task_view_win), geom.x, geom.y);
 }
 
 static void
