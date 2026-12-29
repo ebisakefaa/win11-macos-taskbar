@@ -952,3 +952,18 @@ popover.kbd-popover {
   padding: 0px;
 }
 /* END FLUSH-RIGHT-EDGE */
+
+.notif-card.notif-card-hover {
+  background-color: rgba(135, 185, 255, 0.16);
+  border-color: rgba(135, 185, 255, 0.34);
+}
+
+.notif-card label link,
+.notif-card link {
+  color: #6cb8ff;
+}
+
+.notif-card label link:hover,
+.notif-card link:hover {
+  color: #9dd4ff;
+}

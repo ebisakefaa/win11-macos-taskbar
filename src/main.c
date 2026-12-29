@@ -2636,37 +2636,616 @@ on_dnd_btn_clicked (GtkButton *btn, gpointer user_data)
   set_dnd_state (tb, !tb->dnd_enabled);
 }
 
+typedef struct {
+  Taskbar   *tb;
+  GtkWidget *card;
+  gchar     *url;
+  gchar     *app_id;
+  gchar     *app_name;
+  gint64     link_handled_until_us;
+} NotifCardData;
+
 static void
-add_notif_card (GtkWidget *list, const gchar *summary, const gchar *body)
+notif_card_data_free (gpointer p)
+{
+  NotifCardData *d = p;
+  if (d == NULL)
+    return;
+  g_free (d->url);
+  g_free (d->app_id);
+  g_free (d->app_name);
+  g_free (d);
+}
+
+static gchar *
+notif_hex_decode (const gchar *hex)
+{
+  if (hex == NULL || hex[0] == '\0')
+    return g_strdup ("");
+
+  gsize len = strlen (hex);
+  GByteArray *arr = g_byte_array_sized_new (len / 2 + 1);
+  for (gsize i = 0; i + 1 < len; i += 2)
+    {
+      gint hi = g_ascii_xdigit_value (hex[i]);
+      gint lo = g_ascii_xdigit_value (hex[i + 1]);
+      if (hi < 0 || lo < 0)
+        break;
+      guint8 b = (guint8) ((hi << 4) | lo);
+      g_byte_array_append (arr, &b, 1);
+    }
+  guint8 nul = 0;
+  g_byte_array_append (arr, &nul, 1);
+
+  gchar *raw = (gchar *) g_byte_array_free (arr, FALSE);
+  if (!g_utf8_validate (raw, -1, NULL))
+    {
+      gchar *valid = g_utf8_make_valid (raw, -1);
+      g_free (raw);
+      return valid;
+    }
+  return raw;
+}
+
+static gchar *
+notif_decode_entities (const gchar *input, gssize len)
+{
+  if (input == NULL)
+    return g_strdup ("");
+  if (len < 0)
+    len = (gssize) strlen (input);
+
+  GString *out = g_string_sized_new ((gsize) len);
+  for (gssize i = 0; i < len; i++)
+    {
+      const gchar *p = input + i;
+      gssize rem = len - i;
+      if (*p == '&')
+        {
+          if (rem >= 5 && strncmp (p, "&amp;", 5) == 0)  { g_string_append_c (out, '&');  i += 4; continue; }
+          if (rem >= 4 && strncmp (p, "&lt;", 4) == 0)   { g_string_append_c (out, '<');  i += 3; continue; }
+          if (rem >= 4 && strncmp (p, "&gt;", 4) == 0)   { g_string_append_c (out, '>');  i += 3; continue; }
+          if (rem >= 6 && strncmp (p, "&quot;", 6) == 0) { g_string_append_c (out, '"');  i += 5; continue; }
+          if (rem >= 6 && strncmp (p, "&apos;", 6) == 0) { g_string_append_c (out, '\''); i += 5; continue; }
+          if (rem >= 5 && strncmp (p, "&#39;", 5) == 0)  { g_string_append_c (out, '\''); i += 4; continue; }
+          if (rem >= 6 && strncmp (p, "&nbsp;", 6) == 0) { g_string_append_c (out, ' ');  i += 5; continue; }
+        }
+      g_string_append_c (out, *p);
+    }
+  return g_string_free (out, FALSE);
+}
+
+static gchar *
+notif_normalize_safe_uri (const gchar *raw)
+{
+  if (raw == NULL)
+    return NULL;
+
+  gchar *u = g_strstrip (g_strdup (raw));
+  if (u[0] == '\0')
+    {
+      g_free (u);
+      return NULL;
+    }
+
+  if (g_ascii_strncasecmp (u, "www.", 4) == 0 && strchr (u + 4, '.') != NULL)
+    {
+      gchar *prefixed = g_strconcat ("https://", u, NULL);
+      g_free (u);
+      return prefixed;
+    }
+
+  if (g_ascii_strncasecmp (u, "https://", 8) == 0 ||
+      g_ascii_strncasecmp (u, "http://", 7) == 0 ||
+      g_ascii_strncasecmp (u, "mailto:", 7) == 0 ||
+      g_ascii_strncasecmp (u, "file://", 7) == 0)
+    return u;
+
+  g_free (u);
+  return NULL;
+}
+
+static void
+notif_append_text_with_bare_urls (GString *markup, const gchar *plain, gchar **first_url_out)
+{
+  if (plain == NULL || plain[0] == '\0')
+    return;
+
+  const gchar *p = plain;
+  while (*p != '\0')
+    {
+      const gchar *hit = NULL;
+      for (const gchar *q = p; *q != '\0'; q++)
+        {
+          if (g_ascii_strncasecmp (q, "https://", 8) == 0 ||
+              g_ascii_strncasecmp (q, "http://", 7) == 0 ||
+              g_ascii_strncasecmp (q, "mailto:", 7) == 0 ||
+              g_ascii_strncasecmp (q, "file://", 7) == 0 ||
+              (g_ascii_strncasecmp (q, "www.", 4) == 0 &&
+               (q == plain || g_ascii_isspace (*(q - 1)) || strchr ("([<'\"", *(q - 1)) != NULL)))
+            {
+              hit = q;
+              break;
+            }
+        }
+
+      if (hit == NULL)
+        {
+          gchar *esc = g_markup_escape_text (p, -1);
+          g_string_append (markup, esc);
+          g_free (esc);
+          break;
+        }
+
+      if (hit > p)
+        {
+          gchar *esc = g_markup_escape_text (p, (gssize) (hit - p));
+          g_string_append (markup, esc);
+          g_free (esc);
+        }
+
+      const gchar *end = hit;
+      while (*end != '\0' && !g_ascii_isspace (*end) && strchr ("<>\"'", *end) == NULL)
+        end++;
+
+      const gchar *trim = end;
+      while (trim > hit && strchr (".,;:!?)]}", *(trim - 1)) != NULL)
+        trim--;
+
+      gchar *tok = g_strndup (hit, (gsize) (trim - hit));
+      gchar *norm = notif_normalize_safe_uri (tok);
+      if (norm != NULL)
+        {
+          gchar *esc_uri = g_markup_escape_text (norm, -1);
+          gchar *esc_lbl = g_markup_escape_text (tok, -1);
+          g_string_append_printf (markup, "<a href=\"%s\">%s</a>", esc_uri, esc_lbl);
+          if (first_url_out != NULL && *first_url_out == NULL)
+            *first_url_out = g_strdup (norm);
+          g_free (esc_uri);
+          g_free (esc_lbl);
+          g_free (norm);
+        }
+      else
+        {
+          gchar *esc = g_markup_escape_text (tok, -1);
+          g_string_append (markup, esc);
+          g_free (esc);
+        }
+      g_free (tok);
+      p = trim;
+    }
+}
+
+static const gchar *
+notif_find_ci (const gchar *haystack, const gchar *needle)
+{
+  gsize nlen = strlen (needle);
+  if (nlen == 0)
+    return haystack;
+  for (const gchar *p = haystack; *p != '\0'; p++)
+    {
+      if (g_ascii_strncasecmp (p, needle, nlen) == 0)
+        return p;
+    }
+  return NULL;
+}
+
+static gchar *
+notif_build_markup_and_url (const gchar *input, gchar **first_url_out)
+{
+  if (input == NULL || input[0] == '\0')
+    return g_strdup ("");
+
+  GString *markup = g_string_sized_new (strlen (input) + 32);
+  GString *seg = g_string_new ("");
+  const gchar *p = input;
+
+  while (*p != '\0')
+    {
+      if (p[0] == '<' && (p[1] == 'a' || p[1] == 'A') &&
+          (g_ascii_isspace (p[2]) || p[2] == '>'))
+        {
+          const gchar *tag_end = strchr (p, '>');
+          if (tag_end != NULL)
+            {
+              const gchar *close_tag = notif_find_ci (tag_end + 1, "</a>");
+              if (close_tag != NULL)
+                {
+                  /* Flush pending plain text segment before the anchor */
+                  if (seg->len > 0)
+                    {
+                      notif_append_text_with_bare_urls (markup, seg->str, first_url_out);
+                      g_string_truncate (seg, 0);
+                    }
+
+                  gchar *open_tag = g_strndup (p, (gsize) (tag_end - p));
+                  const gchar *hp = notif_find_ci (open_tag, "href");
+                  gchar *norm_uri = NULL;
+                  if (hp != NULL)
+                    {
+                      hp += 4;
+                      while (*hp != '\0' && g_ascii_isspace (*hp))
+                        hp++;
+                      if (*hp == '=')
+                        {
+                          hp++;
+                          while (*hp != '\0' && g_ascii_isspace (*hp))
+                            hp++;
+                          const gchar *val_start = hp;
+                          const gchar *val_end = NULL;
+                          if (*hp == '"' || *hp == '\'')
+                            {
+                              gchar q = *hp++;
+                              val_start = hp;
+                              val_end = strchr (hp, q);
+                            }
+                          else
+                            {
+                              val_end = hp;
+                              while (*val_end != '\0' && !g_ascii_isspace (*val_end))
+                                val_end++;
+                            }
+                          if (val_end != NULL && val_end > val_start)
+                            {
+                              gchar *raw_href = notif_decode_entities (val_start, (gssize) (val_end - val_start));
+                              norm_uri = notif_normalize_safe_uri (raw_href);
+                              g_free (raw_href);
+                            }
+                        }
+                    }
+                  g_free (open_tag);
+
+                  gchar *inner_raw = g_strndup (tag_end + 1, (gsize) (close_tag - (tag_end + 1)));
+                  gchar *inner_clean = strip_notif_html (inner_raw);
+                  g_free (inner_raw);
+
+                  if (norm_uri != NULL)
+                    {
+                      const gchar *disp = inner_clean[0] ? inner_clean : norm_uri;
+                      gchar *esc_uri = g_markup_escape_text (norm_uri, -1);
+                      gchar *esc_disp = g_markup_escape_text (disp, -1);
+                      if (markup->len > 0 && markup->str[markup->len - 1] != ' ')
+                        g_string_append_c (markup, ' ');
+                      g_string_append_printf (markup, "<a href=\"%s\">%s</a>", esc_uri, esc_disp);
+                      if (first_url_out != NULL && *first_url_out == NULL)
+                        *first_url_out = g_strdup (norm_uri);
+                      g_free (esc_uri);
+                      g_free (esc_disp);
+                      g_free (norm_uri);
+                    }
+                  else if (inner_clean[0] != '\0')
+                    {
+                      notif_append_text_with_bare_urls (markup, inner_clean, first_url_out);
+                    }
+
+                  g_free (inner_clean);
+                  p = close_tag + 4;
+                  continue;
+                }
+            }
+        }
+
+      if (*p == '<')
+        {
+          const gchar *gt = strchr (p, '>');
+          if (gt != NULL)
+            {
+              if (g_ascii_strncasecmp (p, "<br", 3) == 0 && seg->len > 0 && seg->str[seg->len - 1] != ' ')
+                g_string_append_c (seg, ' ');
+              p = gt + 1;
+              continue;
+            }
+        }
+
+      if (*p == '&')
+        {
+          if (g_str_has_prefix (p, "&amp;"))  { g_string_append_c (seg, '&');  p += 5; continue; }
+          if (g_str_has_prefix (p, "&lt;"))   { g_string_append_c (seg, '<');  p += 4; continue; }
+          if (g_str_has_prefix (p, "&gt;"))   { g_string_append_c (seg, '>');  p += 4; continue; }
+          if (g_str_has_prefix (p, "&quot;")) { g_string_append_c (seg, '"');  p += 6; continue; }
+          if (g_str_has_prefix (p, "&apos;")) { g_string_append_c (seg, '\''); p += 6; continue; }
+          if (g_str_has_prefix (p, "&#39;"))  { g_string_append_c (seg, '\''); p += 5; continue; }
+          if (g_str_has_prefix (p, "&nbsp;")) { g_string_append_c (seg, ' ');  p += 6; continue; }
+        }
+
+      if (*p == '\r' || *p == '\n' || *p == '\t')
+        {
+          if ((seg->len > 0 && seg->str[seg->len - 1] != ' ') ||
+              (seg->len == 0 && markup->len > 0 && markup->str[markup->len - 1] != ' '))
+            g_string_append_c (seg, ' ');
+        }
+      else
+        {
+          g_string_append_c (seg, *p);
+        }
+      p++;
+    }
+
+  if (seg->len > 0)
+    notif_append_text_with_bare_urls (markup, seg->str, first_url_out);
+  g_string_free (seg, TRUE);
+
+  g_strstrip (markup->str);
+  return g_string_free (markup, FALSE);
+}
+
+static void
+open_notif_uri (Taskbar *tb, const gchar *uri)
+{
+  if (uri == NULL || uri[0] == '\0')
+    return;
+
+  GError *err = NULL;
+  if (!g_app_info_launch_default_for_uri (uri, NULL, &err))
+    {
+      if (err != NULL)
+        g_error_free (err);
+      gchar *argv[] = { "xdg-open", (gchar *) uri, NULL };
+      g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    }
+
+  if (tb != NULL && tb->notif_win != NULL)
+    gtk_widget_hide (tb->notif_win);
+}
+
+static gboolean
+notif_ident_matches (const gchar *candidate, const gchar *needle)
+{
+  if (candidate == NULL || candidate[0] == '\0' || needle == NULL || needle[0] == '\0')
+    return FALSE;
+
+  gchar *c = g_ascii_strdown (candidate, -1);
+  gchar *n = g_ascii_strdown (needle, -1);
+  const gchar *n_short = strrchr (n, '.');
+  if (n_short != NULL && n_short[1] != '\0')
+    n_short++;
+  else
+    n_short = n;
+
+  gboolean ok = (strcmp (c, n) == 0 ||
+                 strcmp (c, n_short) == 0 ||
+                 strstr (c, n_short) != NULL ||
+                 strstr (n_short, c) != NULL);
+  g_free (c);
+  g_free (n);
+  return ok;
+}
+
+static gboolean
+activate_notif_app (Taskbar *tb, const gchar *app_id, const gchar *app_name)
+{
+  const gchar *keys[2] = { app_id, app_name };
+  guint32 ts = gtk_get_current_event_time ();
+
+  if (tb != NULL && tb->screen != NULL)
+    {
+      GList *wins = wnck_screen_get_windows (tb->screen);
+      for (int k = 0; k < 2; k++)
+        {
+          if (keys[k] == NULL || keys[k][0] == '\0')
+            continue;
+          for (GList *l = wins; l != NULL; l = l->next)
+            {
+              WnckWindow *w = WNCK_WINDOW (l->data);
+              if (wnck_window_is_skip_tasklist (w))
+                continue;
+              WnckWindowType wt = wnck_window_get_window_type (w);
+              if (wt == WNCK_WINDOW_DESKTOP || wt == WNCK_WINDOW_DOCK)
+                continue;
+
+              const gchar *cg = wnck_window_get_class_group_name (w);
+              const gchar *ci = wnck_window_get_class_instance_name (w);
+              const gchar *wn = wnck_window_get_name (w);
+              if (notif_ident_matches (cg, keys[k]) ||
+                  notif_ident_matches (ci, keys[k]) ||
+                  notif_ident_matches (wn, keys[k]))
+                {
+                  WnckWorkspace *ws = wnck_window_get_workspace (w);
+                  if (ws != NULL)
+                    wnck_workspace_activate (ws, ts);
+                  if (wnck_window_is_minimized (w))
+                    wnck_window_unminimize (w, ts);
+                  wnck_window_activate (w, ts);
+                  return TRUE;
+                }
+            }
+        }
+    }
+
+  /* Fallback: launch matching installed .desktop application */
+  GList *apps = g_app_info_get_all ();
+  gboolean launched = FALSE;
+  for (int k = 0; k < 2 && !launched; k++)
+    {
+      if (keys[k] == NULL || keys[k][0] == '\0')
+        continue;
+      gchar *want_desktop = g_str_has_suffix (keys[k], ".desktop")
+                              ? g_strdup (keys[k])
+                              : g_strconcat (keys[k], ".desktop", NULL);
+
+      for (GList *l = apps; l != NULL && !launched; l = l->next)
+        {
+          GAppInfo *ai = G_APP_INFO (l->data);
+          if (!g_app_info_should_show (ai))
+            continue;
+          const gchar *id = g_app_info_get_id (ai);
+          const gchar *nm = g_app_info_get_name (ai);
+          const gchar *ex = g_app_info_get_executable (ai);
+          if ((id != NULL && g_ascii_strcasecmp (id, want_desktop) == 0) ||
+              notif_ident_matches (ex, keys[k]) ||
+              notif_ident_matches (nm, keys[k]))
+            {
+              g_app_info_launch (ai, NULL, NULL, NULL);
+              launched = TRUE;
+            }
+        }
+      g_free (want_desktop);
+    }
+  g_list_free_full (apps, g_object_unref);
+  return launched;
+}
+
+static gboolean
+on_notif_link_activated (GtkLabel *label, gchar *uri, gpointer user_data)
+{
+  (void) label;
+  NotifCardData *d = user_data;
+  if (d != NULL)
+    d->link_handled_until_us = g_get_monotonic_time () + 300000;
+
+  gchar *safe = notif_normalize_safe_uri (uri);
+  if (safe != NULL)
+    {
+      open_notif_uri (d != NULL ? d->tb : NULL, safe);
+      g_free (safe);
+      return TRUE;
+    }
+  return FALSE;
+}
+
+static gboolean
+on_notif_card_enter (GtkWidget *widget, GdkEventCrossing *ev, gpointer user_data)
+{
+  (void) ev;
+  NotifCardData *d = user_data;
+  if (d != NULL && d->card != NULL)
+    gtk_style_context_add_class (gtk_widget_get_style_context (d->card), "notif-card-hover");
+  GdkWindow *w = gtk_widget_get_window (widget);
+  if (w != NULL)
+    {
+      GdkCursor *cur = gdk_cursor_new_from_name (gdk_window_get_display (w), "pointer");
+      gdk_window_set_cursor (w, cur);
+      if (cur != NULL)
+        g_object_unref (cur);
+    }
+  return FALSE;
+}
+
+static gboolean
+on_notif_card_leave (GtkWidget *widget, GdkEventCrossing *ev, gpointer user_data)
+{
+  (void) ev;
+  NotifCardData *d = user_data;
+  if (d != NULL && d->card != NULL)
+    gtk_style_context_remove_class (gtk_widget_get_style_context (d->card), "notif-card-hover");
+  GdkWindow *w = gtk_widget_get_window (widget);
+  if (w != NULL)
+    gdk_window_set_cursor (w, NULL);
+  return FALSE;
+}
+
+static gboolean
+on_notif_card_button_release (GtkWidget *widget, GdkEventButton *ev, gpointer user_data)
+{
+  (void) widget;
+  NotifCardData *d = user_data;
+  if (d == NULL || ev == NULL || ev->button != 1)
+    return FALSE;
+  if (g_get_monotonic_time () < d->link_handled_until_us)
+    return TRUE;
+
+  if (d->url != NULL && d->url[0] != '\0')
+    {
+      open_notif_uri (d->tb, d->url);
+      return TRUE;
+    }
+
+  if (activate_notif_app (d->tb, d->app_id, d->app_name))
+    {
+      if (d->tb != NULL && d->tb->notif_win != NULL)
+        gtk_widget_hide (d->tb->notif_win);
+      return TRUE;
+    }
+
+  return FALSE;
+}
+
+static void
+set_notif_label_markup_safe (GtkWidget *lbl, const gchar *markup, const gchar *fallback_plain, NotifCardData *data)
+{
+  if (markup != NULL && markup[0] != '\0' &&
+      pango_parse_markup (markup, -1, 0, NULL, NULL, NULL, NULL))
+    {
+      gtk_label_set_markup (GTK_LABEL (lbl), markup);
+      gtk_label_set_track_visited_links (GTK_LABEL (lbl), FALSE);
+      g_signal_connect (lbl, "activate-link", G_CALLBACK (on_notif_link_activated), data);
+    }
+  else
+    {
+      gtk_label_set_text (GTK_LABEL (lbl), fallback_plain);
+    }
+}
+
+static void
+add_notif_card (Taskbar     *tb,
+                const gchar *app_id,
+                const gchar *app_name,
+                const gchar *summary,
+                const gchar *body)
 {
   gchar *clean_sum = strip_notif_html (summary);
   gchar *clean_body = strip_notif_html (body);
+  gchar *primary_url = NULL;
+  gchar *sum_markup = notif_build_markup_and_url (summary, &primary_url);
+  gchar *body_markup = notif_build_markup_and_url (body, &primary_url);
+
+  GtkWidget *ebox = gtk_event_box_new ();
+  gtk_event_box_set_visible_window (GTK_EVENT_BOX (ebox), FALSE);
+  gtk_event_box_set_above_child (GTK_EVENT_BOX (ebox), FALSE);
+  gtk_widget_add_events (ebox, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+                               GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
 
   GtkWidget *card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
   gtk_style_context_add_class (gtk_widget_get_style_context (card), "notif-card");
+  gtk_container_add (GTK_CONTAINER (ebox), card);
 
-  GtkWidget *s_lbl = gtk_label_new (clean_sum[0] ? clean_sum : "Notification");
+  NotifCardData *data = g_new0 (NotifCardData, 1);
+  data->tb = tb;
+  data->card = card;
+  data->url = primary_url;
+  data->app_id = (app_id != NULL && app_id[0] != '\0') ? g_strdup (app_id) : NULL;
+  data->app_name = (app_name != NULL && app_name[0] != '\0') ? g_strdup (app_name) : NULL;
+  g_object_set_data_full (G_OBJECT (ebox), "notif-card-data", data, notif_card_data_free);
+
+  gboolean actionable = (data->url != NULL || data->app_id != NULL || data->app_name != NULL);
+  if (actionable)
+    {
+      g_signal_connect (ebox, "enter-notify-event", G_CALLBACK (on_notif_card_enter), data);
+      g_signal_connect (ebox, "leave-notify-event", G_CALLBACK (on_notif_card_leave), data);
+      g_signal_connect (ebox, "button-release-event", G_CALLBACK (on_notif_card_button_release), data);
+      if (data->url != NULL)
+        gtk_widget_set_tooltip_text (ebox, data->url);
+    }
+
+  GtkWidget *s_lbl = gtk_label_new (NULL);
   gtk_style_context_add_class (gtk_widget_get_style_context (s_lbl), "notif-summary");
   gtk_label_set_xalign (GTK_LABEL (s_lbl), 0.0f);
   gtk_label_set_line_wrap (GTK_LABEL (s_lbl), TRUE);
   gtk_label_set_line_wrap_mode (GTK_LABEL (s_lbl), PANGO_WRAP_WORD_CHAR);
   gtk_label_set_max_width_chars (GTK_LABEL (s_lbl), 38);
+  set_notif_label_markup_safe (s_lbl,
+                               sum_markup[0] ? sum_markup : "Notification",
+                               clean_sum[0] ? clean_sum : "Notification",
+                               data);
   gtk_box_pack_start (GTK_BOX (card), s_lbl, FALSE, FALSE, 0);
 
-  if (clean_body[0] != '\0')
+  if (clean_body[0] != '\0' || body_markup[0] != '\0')
     {
-      GtkWidget *b_lbl = gtk_label_new (clean_body);
+      GtkWidget *b_lbl = gtk_label_new (NULL);
       gtk_style_context_add_class (gtk_widget_get_style_context (b_lbl), "notif-body");
       gtk_label_set_xalign (GTK_LABEL (b_lbl), 0.0f);
       gtk_label_set_line_wrap (GTK_LABEL (b_lbl), TRUE);
       gtk_label_set_line_wrap_mode (GTK_LABEL (b_lbl), PANGO_WRAP_WORD_CHAR);
       gtk_label_set_max_width_chars (GTK_LABEL (b_lbl), 38);
+      set_notif_label_markup_safe (b_lbl, body_markup, clean_body, data);
       gtk_box_pack_start (GTK_BOX (card), b_lbl, FALSE, FALSE, 0);
     }
 
-  gtk_box_pack_start (GTK_BOX (list), card, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (tb->notif_list), ebox, FALSE, FALSE, 0);
   g_free (clean_sum);
   g_free (clean_body);
+  g_free (sum_markup);
+  g_free (body_markup);
 }
 
 static void
@@ -2675,13 +3254,16 @@ populate_notifications (Taskbar *tb)
   clear_container (tb->notif_list);
   int count = 0;
 
-  /* 1. Try xfce4-notifyd SQLite log via sqlite3 CLI if present */
+  /* 1. Try xfce4-notifyd SQLite log via sqlite3 CLI using hex() so multi-line bodies stay intact */
   gchar *sqlite_path = g_build_filename (g_get_user_cache_dir (), "xfce4/notifyd/log.sqlite", NULL);
   if (g_file_test (sqlite_path, G_FILE_TEST_EXISTS))
     {
+      gchar *quoted_db = g_shell_quote (sqlite_path);
       gchar *cmd = g_strdup_printf (
-          "sqlite3 -separator '|' '%s' \"SELECT summary, body FROM notifications ORDER BY timestamp DESC LIMIT 12;\"",
-          sqlite_path);
+          "sqlite3 -separator '|' %s \"SELECT hex(coalesce(app_id,'')), hex(coalesce(app_name,'')), hex(coalesce(summary,'')), hex(coalesce(body,'')) FROM notifications ORDER BY timestamp DESC LIMIT 12;\"",
+          quoted_db);
+      g_free (quoted_db);
+
       gchar *out = NULL;
       if (g_spawn_command_line_sync (cmd, &out, NULL, NULL, NULL) && out != NULL)
         {
@@ -2691,10 +3273,21 @@ populate_notifications (Taskbar *tb)
               gchar *line = g_strstrip (lines[i]);
               if (line[0] == '\0')
                 continue;
-              gchar **parts = g_strsplit (line, "|", 2);
-              add_notif_card (tb->notif_list, parts[0], parts[1] ? parts[1] : "");
+              gchar **parts = g_strsplit (line, "|", 4);
+              if (parts[0] != NULL && parts[1] != NULL && parts[2] != NULL)
+                {
+                  gchar *app_id = notif_hex_decode (parts[0]);
+                  gchar *app_name = notif_hex_decode (parts[1]);
+                  gchar *sum = notif_hex_decode (parts[2]);
+                  gchar *body = notif_hex_decode (parts[3] ? parts[3] : "");
+                  add_notif_card (tb, app_id, app_name, sum, body);
+                  g_free (app_id);
+                  g_free (app_name);
+                  g_free (sum);
+                  g_free (body);
+                  count++;
+                }
               g_strfreev (parts);
-              count++;
             }
           g_strfreev (lines);
           g_free (out);
@@ -2716,9 +3309,11 @@ populate_notifications (Taskbar *tb)
               gchar **groups = g_key_file_get_groups (kf, &n);
               for (gint i = (gint) n - 1; i >= 0 && count < 12; i--)
                 {
+                  gchar *app = g_key_file_get_string (kf, groups[i], "app_name", NULL);
                   gchar *sum = g_key_file_get_string (kf, groups[i], "summary", NULL);
                   gchar *body = g_key_file_get_string (kf, groups[i], "body", NULL);
-                  add_notif_card (tb->notif_list, sum, body);
+                  add_notif_card (tb, NULL, app, sum, body);
+                  g_free (app);
                   g_free (sum);
                   g_free (body);
                   count++;
