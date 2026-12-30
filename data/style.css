@@ -967,3 +967,91 @@ popover.kbd-popover {
 .notif-card link:hover {
   color: #9dd4ff;
 }
+
+/* BEGIN TASKBAR-MODE-SWITCHER */
+
+/* Fixed mode (both macOS and Windows): totally dark solid full-width bar */
+window.taskbar-window.tb-mode-fixed .taskbar-bar {
+  background-color: #080a0f;
+  background-image: none;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* Auto-hide + Windows mode: sleek full-width dark flat Windows 11 bar */
+window.taskbar-window.tb-mode-windows.tb-mode-autohide .taskbar-bar {
+  background-color: rgba(10, 12, 18, 0.96);
+  background-image: none;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* Blend right tray smoothly into the dark bar whenever Fixed or Windows mode is active */
+window.taskbar-window.tb-mode-fixed .tb-right-pill,
+window.taskbar-window.tb-mode-windows .tb-right-pill {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0 0 3px 0;
+  padding: 2px 4px 2px 6px;
+  min-height: 46px;
+}
+
+window.taskbar-window.tb-mode-fixed .tb-right-pill .tb-btn:hover,
+window.taskbar-window.tb-mode-windows .tb-right-pill .tb-btn:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+window.taskbar-window.tb-mode-fixed .tb-right-pill .tb-btn:active,
+window.taskbar-window.tb-mode-fixed .tb-right-pill .tb-btn.active,
+window.taskbar-window.tb-mode-windows .tb-right-pill .tb-btn:active,
+window.taskbar-window.tb-mode-windows .tb-right-pill .tb-btn.active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+window.taskbar-window.tb-mode-fixed .tb-right-pill .tb-show-desktop,
+window.taskbar-window.tb-mode-windows .tb-right-pill .tb-show-desktop {
+  min-height: 36px;
+  margin: 4px 0 4px 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 0;
+}
+
+/* Windows mode flat taskbar button feedback & accent pill */
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn {
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn:active,
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.active {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.running.multi {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.active .tb-app-indicator {
+  min-width: 16px;
+  background-color: #4cc2ff;
+  box-shadow: none;
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.running .tb-app-indicator {
+  box-shadow: none;
+}
+
+/* END TASKBAR-MODE-SWITCHER */

@@ -126,6 +126,9 @@ typedef struct {
   gint64      autohide_grace_until;
   gboolean    ctx_menu_open;
   gboolean    syncing_search;
+  gboolean    style_macos;
+  gboolean    autohide_enabled;
+  GFileMonitor *mode_monitor;
 } Taskbar;
 
 typedef struct {
@@ -323,11 +326,9 @@ guess_desktop_id_for_window (WnckWindow *win)
 }
 
 static void
-set_x11_strut (GtkWidget *window, gint bar_total_h, gint x_start, gint x_end)
+set_x11_strut (GtkWidget *window, gboolean enable_strut, gint bar_total_h,
+               gint x_start, gint x_end, gint mon_bottom_y)
 {
-  (void) bar_total_h;
-  (void) x_start;
-  (void) x_end;
   GtkWidget *w = window;
   if (w == NULL)
     return;
@@ -338,8 +339,30 @@ set_x11_strut (GtkWidget *window, gint bar_total_h, gint x_start, gint x_end)
       Window xid = GDK_WINDOW_XID (gwin);
       Atom a_partial = XInternAtom (dpy, "_NET_WM_STRUT_PARTIAL", False);
       Atom a_strut   = XInternAtom (dpy, "_NET_WM_STRUT", False);
-      XDeleteProperty (dpy, xid, a_partial);
-      XDeleteProperty (dpy, xid, a_strut);
+
+      if (!enable_strut)
+        {
+          XDeleteProperty (dpy, xid, a_partial);
+          XDeleteProperty (dpy, xid, a_strut);
+        }
+      else
+        {
+          gint screen_h = HeightOfScreen (DefaultScreenOfDisplay (dpy));
+          gint bottom_val = MAX (0, screen_h - mon_bottom_y) + bar_total_h;
+          unsigned long partial[12] = {
+            0, 0, 0, (unsigned long) bottom_val,
+            0, 0, 0, 0,
+            0, 0,
+            (unsigned long) MAX (0, x_start),
+            (unsigned long) MAX (0, x_end)
+          };
+          unsigned long strut[4] = { 0, 0, 0, (unsigned long) bottom_val };
+          XChangeProperty (dpy, xid, a_partial, XA_CARDINAL, 32, PropModeReplace,
+                           (unsigned char *) partial, 12);
+          XChangeProperty (dpy, xid, a_strut, XA_CARDINAL, 32, PropModeReplace,
+                           (unsigned char *) strut, 4);
+        }
+      XFlush (dpy);
     }
 }
 
@@ -370,7 +393,8 @@ position_taskbar (Taskbar *tb)
   gtk_window_resize (GTK_WINDOW (tb->window), width, win_h);
   gtk_window_move (GTK_WINDOW (tb->window), x, y);
 
-  set_x11_strut (tb->window, BAR_HEIGHT + BOTTOM_GAP, x, x + width - 1);
+  set_x11_strut (tb->window, !tb->autohide_enabled, BAR_HEIGHT + BOTTOM_GAP,
+                 x, x + width - 1, geom.y + geom.height);
   dock_update_input_shape (tb);
 }
 
@@ -5714,6 +5738,37 @@ dock_update_input_shape (Taskbar *tb)
       return;
     }
 
+  /* Full-width dark bar in Fixed mode or Windows style (keep transparent headroom click-through) */
+  if (!tb->autohide_enabled || !tb->style_macos)
+    {
+      gint ry = DOCK_HEADROOM;
+      gint rh = MAX (1, walloc.height - ry);
+      cairo_rectangle_int_t bar_rect = { 0, ry, walloc.width, rh };
+      cairo_region_union_rectangle (reg, &bar_rect);
+
+      if (tb->style_macos && tb->dock_input_expanded && tb->center_box != NULL)
+        {
+          GtkAllocation ca;
+          gint cx = 0, cy = 0;
+          gtk_widget_get_allocation (tb->center_box, &ca);
+          if (ca.width > 0 &&
+              gtk_widget_translate_coordinates (tb->center_box, tb->window, 0, 0, &cx, &cy))
+            {
+              gint rx = MAX (0, cx - 28);
+              gint rw = MIN (walloc.width - rx, ca.width + 56);
+              if (rw > 0 && DOCK_HEADROOM > 0)
+                {
+                  cairo_rectangle_int_t head_rect = { rx, 0, rw, DOCK_HEADROOM };
+                  cairo_region_union_rectangle (reg, &head_rect);
+                }
+            }
+        }
+
+      gtk_widget_input_shape_combine_region (tb->window, reg);
+      cairo_region_destroy (reg);
+      return;
+    }
+
   /* Island 1: Center floating dock icons (with headroom when wave is active) */
   if (tb->center_box != NULL)
     {
@@ -5900,7 +5955,8 @@ on_dock_wave_tick (gpointer user_data)
 
   gdouble y_min = tb->dock_hovering ? 0.0 : (gdouble) DOCK_HEADROOM;
   gdouble y_max = (gdouble) (walloc.height + 4);
-  gboolean in_dock = (tb->autohide_shown &&
+  gboolean in_dock = (tb->style_macos &&
+                      tb->autohide_shown &&
                       tb->autohide_prog > 0.30 &&
                       !any_other_flyout_visible (tb) &&
                       calloc_box.width > 0 &&
@@ -6021,7 +6077,7 @@ on_dock_wave_tick (gpointer user_data)
 static void
 dock_wave_kick (Taskbar *tb)
 {
-  if (tb == NULL || tb->dock_anim_id != 0)
+  if (tb == NULL || tb->dock_anim_id != 0 || !tb->style_macos)
     return;
   tb->dock_anim_id = g_timeout_add (16, on_dock_wave_tick, tb);
 }
@@ -6040,7 +6096,7 @@ on_dock_window_motion (GtkWidget *widget, GdkEventMotion *ev, gpointer user_data
 {
   (void) widget;
   Taskbar *tb = user_data;
-  if (tb == NULL || tb->dock_anim_id != 0 || tb->center_box == NULL)
+  if (tb == NULL || tb->dock_anim_id != 0 || tb->center_box == NULL || !tb->style_macos)
     return FALSE;
 
   GtkAllocation ca;
@@ -6206,6 +6262,192 @@ on_dock_apps_child_added (GtkContainer *container, GtkWidget *child, gpointer us
 {
   (void) container;
   dock_wave_ensure_app_button ((Taskbar *) user_data, child);
+}
+
+/* ---------- Live Taskbar Mode Switcher (macOS/Windows x Fixed/Auto-hide) ---------- */
+static gchar *
+get_mode_config_dir (void)
+{
+  gchar *dir = g_build_filename (g_get_user_config_dir (), "win11-taskbar", NULL);
+  g_mkdir_with_parents (dir, 0755);
+  return dir;
+}
+
+static gchar *
+get_mode_config_path (void)
+{
+  gchar *dir = get_mode_config_dir ();
+  gchar *path = g_build_filename (dir, "mode.conf", NULL);
+  g_free (dir);
+  return path;
+}
+
+static void
+dock_wave_reset_flat (Taskbar *tb)
+{
+  if (tb == NULL)
+    return;
+  if (tb->dock_anim_id != 0)
+    {
+      g_source_remove (tb->dock_anim_id);
+      tb->dock_anim_id = 0;
+    }
+  tb->dock_hovering = FALSE;
+  tb->dock_input_expanded = FALSE;
+
+  GPtrArray *items = dock_collect_visible_items (tb);
+  for (guint i = 0; i < items->len; i++)
+    {
+      DockWaveItem *it = g_ptr_array_index (items, i);
+      it->cur_scale = 1.0;
+      it->cur_lift = 0.0;
+      it->has_rest_cx = FALSE;
+      if (it->last_w != it->base_sz || it->last_h != it->base_sz)
+        {
+          it->last_w = it->base_sz;
+          it->last_h = it->base_sz;
+          gtk_widget_set_size_request (it->icon_area, it->base_sz, it->base_sz);
+        }
+      gtk_widget_queue_draw (it->icon_area);
+    }
+  g_ptr_array_free (items, TRUE);
+}
+
+static void
+taskbar_load_mode_file (Taskbar *tb)
+{
+  if (tb == NULL)
+    return;
+
+  gboolean style_macos = TRUE;
+  gboolean autohide = TRUE;
+
+  gchar *path = get_mode_config_path ();
+  GKeyFile *kf = g_key_file_new ();
+  if (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, NULL))
+    {
+      gchar *st = g_key_file_get_string (kf, "taskbar", "style", NULL);
+      if (st != NULL)
+        {
+          g_strstrip (st);
+          if (g_ascii_strcasecmp (st, "windows") == 0)
+            style_macos = FALSE;
+          else if (g_ascii_strcasecmp (st, "macos") == 0)
+            style_macos = TRUE;
+          g_free (st);
+        }
+      if (g_key_file_has_key (kf, "taskbar", "autohide", NULL))
+        autohide = g_key_file_get_boolean (kf, "taskbar", "autohide", NULL);
+    }
+  g_key_file_free (kf);
+  g_free (path);
+
+  tb->style_macos = style_macos;
+  tb->autohide_enabled = autohide;
+}
+
+static void
+taskbar_apply_mode (Taskbar *tb)
+{
+  if (tb == NULL || tb->window == NULL)
+    return;
+
+  GtkStyleContext *wctx = gtk_widget_get_style_context (tb->window);
+  if (tb->style_macos)
+    {
+      gtk_style_context_add_class (wctx, "tb-mode-macos");
+      gtk_style_context_remove_class (wctx, "tb-mode-windows");
+    }
+  else
+    {
+      gtk_style_context_add_class (wctx, "tb-mode-windows");
+      gtk_style_context_remove_class (wctx, "tb-mode-macos");
+      dock_wave_reset_flat (tb);
+    }
+
+  if (tb->autohide_enabled)
+    {
+      gtk_style_context_add_class (wctx, "tb-mode-autohide");
+      gtk_style_context_remove_class (wctx, "tb-mode-fixed");
+    }
+  else
+    {
+      gtk_style_context_add_class (wctx, "tb-mode-fixed");
+      gtk_style_context_remove_class (wctx, "tb-mode-autohide");
+      if (tb->autohide_anim_id != 0)
+        {
+          g_source_remove (tb->autohide_anim_id);
+          tb->autohide_anim_id = 0;
+        }
+      tb->autohide_target = TRUE;
+      tb->autohide_shown = TRUE;
+      tb->autohide_prog = 1.0;
+      tb->autohide_leave_us = 0;
+      gtk_widget_set_opacity (tb->window, 1.0);
+    }
+
+  if (gtk_widget_get_realized (tb->window))
+    position_taskbar (tb);
+  gtk_widget_queue_draw (tb->window);
+}
+
+static void
+on_mode_dir_changed (GFileMonitor      *monitor,
+                     GFile             *file,
+                     GFile             *other_file,
+                     GFileMonitorEvent  ev,
+                     gpointer           user_data)
+{
+  (void) monitor;
+  Taskbar *tb = user_data;
+  if (tb == NULL)
+    return;
+
+  if (ev != G_FILE_MONITOR_EVENT_CHANGED &&
+      ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT &&
+      ev != G_FILE_MONITOR_EVENT_CREATED &&
+      ev != G_FILE_MONITOR_EVENT_MOVED_IN &&
+      ev != G_FILE_MONITOR_EVENT_RENAMED)
+    return;
+
+  gboolean match = FALSE;
+  if (file != NULL)
+    {
+      gchar *bn = g_file_get_basename (file);
+      if (g_strcmp0 (bn, "mode.conf") == 0)
+        match = TRUE;
+      g_free (bn);
+    }
+  if (!match && other_file != NULL)
+    {
+      gchar *bn = g_file_get_basename (other_file);
+      if (g_strcmp0 (bn, "mode.conf") == 0)
+        match = TRUE;
+      g_free (bn);
+    }
+  if (!match)
+    return;
+
+  gboolean prev_macos = tb->style_macos;
+  gboolean prev_auto  = tb->autohide_enabled;
+  taskbar_load_mode_file (tb);
+  if (tb->style_macos != prev_macos || tb->autohide_enabled != prev_auto)
+    taskbar_apply_mode (tb);
+}
+
+static void
+taskbar_setup_mode_monitor (Taskbar *tb)
+{
+  if (tb == NULL || tb->mode_monitor != NULL)
+    return;
+
+  gchar *dir_path = get_mode_config_dir ();
+  GFile *dir = g_file_new_for_path (dir_path);
+  tb->mode_monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+  if (tb->mode_monitor != NULL)
+    g_signal_connect (tb->mode_monitor, "changed", G_CALLBACK (on_mode_dir_changed), tb);
+  g_object_unref (dir);
+  g_free (dir_path);
 }
 
 /* ---------- Smooth Full-Screen Auto-Hide Engine ---------- */
@@ -6616,7 +6858,12 @@ on_autohide_poll (gpointer user_data)
   gint bottom = geom.y + geom.height;
   gboolean want_show = FALSE;
 
-  if (flyout_open)
+  if (!tb->autohide_enabled)
+    {
+      want_show = (flyout_open || !is_fullscreen);
+      tb->autohide_leave_us = 0;
+    }
+  else if (flyout_open)
     {
       want_show = TRUE;
       tb->autohide_leave_us = 0;
@@ -6696,6 +6943,9 @@ main (int argc, char **argv)
   tb->pinned_buttons = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
   tb->pinned_ids = g_ptr_array_new_with_free_func (g_free);
   load_pinned_ids (tb);
+  tb->style_macos = TRUE;
+  tb->autohide_enabled = TRUE;
+  taskbar_load_mode_file (tb);
 
   tb->window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
   gtk_style_context_add_class (gtk_widget_get_style_context (tb->window), "taskbar-window");
@@ -6862,6 +7112,8 @@ main (int argc, char **argv)
 
   gtk_widget_show_all (tb->window);
   sync_pinned_visibility (tb);
+  taskbar_apply_mode (tb);
+  taskbar_setup_mode_monitor (tb);
   dock_update_input_shape (tb);
   tb->autohide_poll_id = g_timeout_add (70, on_autohide_poll, tb);
   g_unix_signal_add (SIGUSR1, on_sigusr1_toggle_start, tb);
