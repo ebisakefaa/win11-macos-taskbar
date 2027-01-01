@@ -103,6 +103,10 @@ typedef struct {
   GHashTable *pinned_buttons;  /* desktop_id        -> GtkWidget* */
   GPtrArray  *pinned_ids;      /* char* */
   GtkWidget  *hover_win;
+  GtkWidget  *tip_win;
+  GtkWidget  *tip_label;
+  GtkWidget  *tip_widget;
+  guint       tip_poll_id;
   GtkWidget  *hover_box;
   gpointer    hover_group;     /* AppGroup* currently shown */
   guint       hover_show_id;
@@ -2196,10 +2200,168 @@ on_active_window_changed (WnckScreen *screen, WnckWindow *prev, gpointer user_da
     hide_hover_preview (tb);
 }
 
+static gboolean
+on_tip_window_draw (GtkWidget *widget, cairo_t *cr, gpointer user_data)
+{
+  (void) widget;
+  (void) user_data;
+  cairo_save (cr);
+  cairo_set_operator (cr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_rgba (cr, 0.0, 0.0, 0.0, 0.0);
+  cairo_paint (cr);
+  cairo_restore (cr);
+  return FALSE;
+}
+
+static void
+hide_floating_tip (Taskbar *tb)
+{
+  if (tb == NULL)
+    return;
+  if (tb->tip_poll_id != 0)
+    {
+      g_source_remove (tb->tip_poll_id);
+      tb->tip_poll_id = 0;
+    }
+  if (tb->tip_widget != NULL)
+    {
+      g_object_remove_weak_pointer (G_OBJECT (tb->tip_widget), (gpointer *) &tb->tip_widget);
+      tb->tip_widget = NULL;
+    }
+  if (tb->tip_win != NULL)
+    gtk_widget_hide (tb->tip_win);
+}
+
+static gboolean
+on_tip_watchdog (gpointer user_data)
+{
+  Taskbar *tb = user_data;
+  if (tb == NULL || tb->tip_win == NULL || !gtk_widget_get_visible (tb->tip_win) ||
+      tb->tip_widget == NULL || !gtk_widget_get_mapped (tb->tip_widget) ||
+      tb->window == NULL || !gtk_widget_get_visible (tb->window) ||
+      (tb->start_menu != NULL && gtk_widget_get_visible (tb->start_menu)) ||
+      (tb->task_view_win != NULL && gtk_widget_get_visible (tb->task_view_win)) ||
+      (tb->notif_win != NULL && gtk_widget_get_visible (tb->notif_win)) ||
+      (tb->kbd_win != NULL && gtk_widget_get_visible (tb->kbd_win)) ||
+      (tb->hover_win != NULL && gtk_widget_get_visible (tb->hover_win)))
+    {
+      hide_floating_tip (tb);
+      return G_SOURCE_REMOVE;
+    }
+
+  GdkDisplay *display = gtk_widget_get_display (tb->window);
+  GdkSeat *seat = display != NULL ? gdk_display_get_default_seat (display) : NULL;
+  GdkDevice *pointer = seat != NULL ? gdk_seat_get_pointer (seat) : NULL;
+  if (pointer != NULL)
+    {
+      gint px = 0, py = 0, wx = 0, wy = 0, bx = 0, by = 0;
+      GtkAllocation alloc;
+      gdk_device_get_position (pointer, NULL, &px, &py);
+      gtk_window_get_position (GTK_WINDOW (tb->window), &wx, &wy);
+      gtk_widget_get_allocation (tb->tip_widget, &alloc);
+      if (!gtk_widget_translate_coordinates (tb->tip_widget, tb->window, 0, 0, &bx, &by) ||
+          px < wx + bx || px >= wx + bx + alloc.width ||
+          py < wy + by || py >= wy + by + alloc.height)
+        {
+          hide_floating_tip (tb);
+          return G_SOURCE_REMOVE;
+        }
+    }
+
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+ensure_floating_tip (Taskbar *tb)
+{
+  if (tb->tip_win != NULL)
+    return;
+
+  tb->tip_win = gtk_window_new (GTK_WINDOW_POPUP);
+  gtk_style_context_add_class (gtk_widget_get_style_context (tb->tip_win), "tb-floating-tip");
+  gtk_window_set_decorated (GTK_WINDOW (tb->tip_win), FALSE);
+  gtk_window_set_resizable (GTK_WINDOW (tb->tip_win), FALSE);
+  gtk_window_set_skip_taskbar_hint (GTK_WINDOW (tb->tip_win), TRUE);
+  gtk_window_set_skip_pager_hint (GTK_WINDOW (tb->tip_win), TRUE);
+  gtk_window_set_accept_focus (GTK_WINDOW (tb->tip_win), FALSE);
+  gtk_window_set_keep_above (GTK_WINDOW (tb->tip_win), TRUE);
+  gtk_window_set_type_hint (GTK_WINDOW (tb->tip_win), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+
+  GdkScreen *gs = gtk_widget_get_screen (tb->tip_win);
+  GdkVisual *vis = gs != NULL ? gdk_screen_get_rgba_visual (gs) : NULL;
+  if (vis != NULL)
+    gtk_widget_set_visual (tb->tip_win, vis);
+  gtk_widget_set_app_paintable (tb->tip_win, TRUE);
+  g_signal_connect (tb->tip_win, "draw", G_CALLBACK (on_tip_window_draw), NULL);
+
+  tb->tip_label = gtk_label_new ("");
+  gtk_style_context_add_class (gtk_widget_get_style_context (tb->tip_label), "tb-floating-tip-label");
+  gtk_container_add (GTK_CONTAINER (tb->tip_win), tb->tip_label);
+  gtk_widget_show (tb->tip_label);
+}
+
+static void
+show_floating_tip (Taskbar *tb, GtkWidget *widget, const gchar *text)
+{
+  if (tb == NULL || widget == NULL || text == NULL || *text == '\0' || tb->window == NULL)
+    return;
+
+  ensure_floating_tip (tb);
+  gtk_label_set_text (GTK_LABEL (tb->tip_label), text);
+
+  GtkRequisition nat;
+  gtk_widget_get_preferred_size (tb->tip_label, NULL, &nat);
+  gint tip_w = MAX (1, nat.width);
+  gint tip_h = MAX (1, nat.height);
+  gtk_window_resize (GTK_WINDOW (tb->tip_win), tip_w, tip_h);
+
+  gint wx = 0, wy = 0, bx = 0, by = 0;
+  GtkAllocation walloc;
+  gtk_window_get_position (GTK_WINDOW (tb->window), &wx, &wy);
+  gtk_widget_get_allocation (widget, &walloc);
+  if (!gtk_widget_translate_coordinates (widget, tb->window, 0, 0, &bx, &by))
+    return;
+
+  GdkDisplay *display = gtk_widget_get_display (tb->window);
+  GdkWindow *gwin = gtk_widget_get_window (tb->window);
+  GdkRectangle mgeom = { 0, 0, 1920, 1080 };
+  if (display != NULL && gwin != NULL)
+    {
+      GdkMonitor *mon = gdk_display_get_monitor_at_window (display, gwin);
+      if (mon != NULL)
+        gdk_monitor_get_geometry (mon, &mgeom);
+    }
+
+  gint tip_x = wx + bx + (walloc.width / 2) - (tip_w / 2);
+  if (tip_x < mgeom.x + 6)
+    tip_x = mgeom.x + 6;
+  if (tip_x + tip_w > mgeom.x + mgeom.width - 6)
+    tip_x = mgeom.x + mgeom.width - tip_w - 6;
+
+  gint gap = tb->style_macos ? 14 : 8;
+  gint tip_y = wy + DOCK_HEADROOM - tip_h - gap;
+  if (tip_y < mgeom.y + 4)
+    tip_y = mgeom.y + 4;
+
+  if (tb->tip_widget != widget)
+    {
+      if (tb->tip_widget != NULL)
+        g_object_remove_weak_pointer (G_OBJECT (tb->tip_widget), (gpointer *) &tb->tip_widget);
+      tb->tip_widget = widget;
+      g_object_add_weak_pointer (G_OBJECT (tb->tip_widget), (gpointer *) &tb->tip_widget);
+    }
+
+  gtk_window_move (GTK_WINDOW (tb->tip_win), tip_x, tip_y);
+  gtk_widget_show (tb->tip_win);
+
+  if (tb->tip_poll_id == 0)
+    tb->tip_poll_id = g_timeout_add (80, on_tip_watchdog, tb);
+}
+
 static void
 hide_stale_tooltips (Taskbar *tb)
 {
-  (void) tb;
+  hide_floating_tip (tb);
   GList *toplevels = gtk_window_list_toplevels ();
   for (GList *l = toplevels; l != NULL; l = l->next)
     {
@@ -2287,10 +2449,21 @@ on_tooltip_guard (GtkWidget  *widget,
       gtk_widget_get_allocation (tb->window, &alloc);
       if (px < wx || px >= wx + alloc.width || py < wy || py >= wy + alloc.height)
         {
+          hide_floating_tip (tb);
           g_signal_stop_emission_by_name (widget, "query-tooltip");
           return FALSE;
         }
     }
+
+  gchar *tip_text = gtk_widget_get_tooltip_text (widget);
+  if (tip_text != NULL && *tip_text != '\0')
+    {
+      show_floating_tip (tb, widget, tip_text);
+      g_free (tip_text);
+      g_signal_stop_emission_by_name (widget, "query-tooltip");
+      return FALSE;
+    }
+  g_free (tip_text);
 
   return FALSE;
 }
@@ -2305,7 +2478,10 @@ attach_tooltip_guard_recursive (GtkWidget *widget, gpointer user_data)
       g_object_set_data (G_OBJECT (widget), "qs-tt-guard", GINT_TO_POINTER (1));
       g_signal_connect (widget, "query-tooltip", G_CALLBACK (on_tooltip_guard), user_data);
       if (GTK_IS_BUTTON (widget))
-        g_signal_connect (widget, "button-press-event", G_CALLBACK (on_bar_dismiss_tooltips), user_data);
+        {
+          g_signal_connect (widget, "button-press-event", G_CALLBACK (on_bar_dismiss_tooltips), user_data);
+          g_signal_connect (widget, "leave-notify-event", G_CALLBACK (on_bar_dismiss_tooltips), user_data);
+        }
     }
   if (GTK_IS_CONTAINER (widget))
     gtk_container_foreach (GTK_CONTAINER (widget), attach_tooltip_guard_recursive, user_data);

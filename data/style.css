@@ -836,11 +836,13 @@ popover.kbd-popover {
 }
 
 .tb-btn.tb-dock-btn.tb-dock-sys-start {
-  padding-bottom: 10px;
+  padding: 3px 6px 9px 6px;
+  min-height: 36px;
 }
 
 .tb-btn.tb-dock-btn.tb-dock-sys-tv {
-  padding-bottom: 12px;
+  padding: 3px 6px 9px 6px;
+  min-height: 36px;
 }
 
 .tb-btn.tb-dock-btn.active .tb-app-indicator {
@@ -975,10 +977,11 @@ window.taskbar-window.tb-mode-fixed .taskbar-bar {
   background-color: #080a0f;
   background-image: none;
   border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 0;
   box-shadow: none;
   padding: 0;
+  margin: 0;
+  min-height: 54px;
 }
 
 /* Auto-hide + Windows mode: sleek full-width dark flat Windows 11 bar */
@@ -1028,7 +1031,16 @@ window.taskbar-window.tb-mode-windows .tb-right-pill .tb-show-desktop {
 /* Windows mode flat taskbar button feedback & accent pill */
 window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn {
   border-radius: 6px;
+  padding: 3px 6px 3px 6px;
+  margin-bottom: 3px;
+  min-height: 42px;
   transition: background-color 120ms ease;
+}
+
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.tb-dock-sys-start,
+window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.tb-dock-sys-tv {
+  padding: 3px 6px 9px 6px;
+  min-height: 36px;
 }
 
 window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn:hover {
@@ -1055,3 +1067,24 @@ window.taskbar-window.tb-mode-windows .tb-btn.tb-dock-btn.running .tb-app-indica
 }
 
 /* END TASKBAR-MODE-SWITCHER */
+
+/* BEGIN FLOATING-TASKBAR-TOOLTIP */
+window.tb-floating-tip {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+}
+
+.tb-floating-tip-label {
+  background-color: rgba(24, 28, 38, 0.96);
+  color: #f3f6fc;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+/* END FLOATING-TASKBAR-TOOLTIP */
